@@ -1030,6 +1030,10 @@ model PropertyVisitBooking {
   email          String
   phone          String?
   status         VisitBookingStatus @default(RESERVED)
+  /// Comentarios internos del agente sobre la visita.
+  comments       String?
+  /// Si la visita derivó en un negocio (alquiler o venta).
+  outcome        VisitOutcome?
   leadId         String?
   assigneeId     String?
   createdAt      DateTime           @default(now())
@@ -1044,6 +1048,11 @@ model PropertyVisitBooking {
   @@index([status, startsAt])
   @@index([leadId])
   @@index([assigneeId])
+}
+
+enum VisitOutcome {
+  RENTAL
+  SALE
 }
 
 enum VisitBookingStatus {

@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
-import type { VisitBookingStatus } from "@prisma/client";
+import type { VisitBookingStatus, VisitOutcome } from "@prisma/client";
 import { listInamoviblesForYears, persistEnabledHolidays } from "@/lib/ar-holidays";
 import { formatDateOnly } from "@/lib/dates";
 import { excludePlatformSuperadminFromUser } from "@/features/auth/lib/platform-admin";
@@ -290,6 +290,8 @@ export type VisitBookingRow = {
   email: string;
   phone: string | null;
   status: VisitBookingStatus;
+  comments: string | null;
+  outcome: VisitOutcome | null;
   assigneeId: string | null;
   property: { id: string; title: string; slug: string };
   assignee: { id: string; name: string } | null;
@@ -351,6 +353,49 @@ export async function updateVisitBookingStatusAction(
     data: { status },
   });
   revalidatePath("/visitas");
+  revalidatePath("/dashboard");
+  return { ok: true };
+}
+
+const MAX_VISIT_COMMENTS_LENGTH = 2000;
+
+/**
+ * Seguimiento de la visita: comentarios internos y/o si derivó en un negocio.
+ * Los campos omitidos (`undefined`) no se modifican.
+ */
+export async function updateVisitBookingFollowUpAction(
+  id: string,
+  input: { comments?: string; outcome?: VisitOutcome | null },
+): Promise<VisitActionResult> {
+  const session = await requireModule("consultas");
+  const booking = await prisma.propertyVisitBooking.findFirst({
+    where: { id, organizationId: session.organizationId },
+    select: { id: true },
+  });
+  if (!booking) return { ok: false, error: "Reserva no encontrada." };
+
+  const data: { comments?: string | null; outcome?: VisitOutcome | null } = {};
+  if (input.comments !== undefined) {
+    const comments = input.comments.trim();
+    if (comments.length > MAX_VISIT_COMMENTS_LENGTH) {
+      return {
+        ok: false,
+        error: `Los comentarios no pueden superar ${MAX_VISIT_COMMENTS_LENGTH} caracteres.`,
+      };
+    }
+    data.comments = comments || null;
+  }
+  if (input.outcome !== undefined) {
+    if (input.outcome !== null && input.outcome !== "RENTAL" && input.outcome !== "SALE") {
+      return { ok: false, error: "Resultado inválido." };
+    }
+    data.outcome = input.outcome;
+  }
+  if (Object.keys(data).length === 0) return { ok: true };
+
+  await prisma.propertyVisitBooking.update({ where: { id }, data });
+  revalidatePath("/visitas");
+  revalidatePath("/agenda");
   revalidatePath("/dashboard");
   return { ok: true };
 }

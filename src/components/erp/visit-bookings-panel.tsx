@@ -1,11 +1,15 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import type { VisitOutcome } from "@prisma/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   assignVisitBookingAction,
+  updateVisitBookingFollowUpAction,
   updateVisitBookingStatusAction,
   type VisitBookingRow,
   type VisitStaffOption,
@@ -25,7 +29,140 @@ const STATUS_LABEL: Record<VisitBookingRow["status"], string> = {
   COMPLETED: "Completada",
 };
 
+const OUTCOME_LABEL: Record<VisitOutcome, string> = {
+  RENTAL: "Alquiler",
+  SALE: "Venta",
+};
+
+const OUTCOME_OPTIONS: VisitOutcome[] = ["RENTAL", "SALE"];
+
 type ViewMode = "list" | "calendar";
+
+/** Alquiler / Venta: tildes excluyentes; volver a tocar el activo lo quita. */
+function OutcomeToggles({
+  value,
+  disabled,
+  onChange,
+  size = "sm",
+}: {
+  value: VisitOutcome | null;
+  disabled?: boolean;
+  onChange: (next: VisitOutcome | null) => void;
+  size?: "sm" | "default";
+}) {
+  return (
+    <div className="flex gap-1.5">
+      {OUTCOME_OPTIONS.map((o) => {
+        const active = value === o;
+        return (
+          <Button
+            key={o}
+            type="button"
+            size={size}
+            variant={active ? "default" : "outline"}
+            disabled={disabled}
+            aria-pressed={active}
+            className={
+              active
+                ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                : undefined
+            }
+            onClick={() => onChange(active ? null : o)}
+          >
+            {active ? "✓ " : ""}
+            {OUTCOME_LABEL[o]}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+function FollowUpDialog({
+  booking,
+  pending,
+  error,
+  onClose,
+  onSave,
+}: {
+  booking: VisitBookingRow;
+  pending: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSave: (input: { comments: string; outcome: VisitOutcome | null }) => void;
+}) {
+  const [comments, setComments] = useState(booking.comments ?? "");
+  const [outcome, setOutcome] = useState<VisitOutcome | null>(booking.outcome);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Comentarios de la visita"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-lg space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-lg">
+        <div>
+          <h3 className="font-semibold">Comentarios de la visita</h3>
+          <p className="text-sm text-[var(--muted-foreground)]">
+            {booking.property.title} · {booking.name} ·{" "}
+            <span className="capitalize">
+              {formatArtDisplay(new Date(booking.startsAt))}
+            </span>
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="visit-comments" className="text-sm font-medium">
+            Comentarios
+          </label>
+          <Textarea
+            id="visit-comments"
+            value={comments}
+            onChange={(e) => setComments(e.target.value)}
+            maxLength={2000}
+            rows={5}
+            placeholder="Cómo fue la visita, interés del cliente, próximos pasos…"
+            autoFocus
+          />
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-sm font-medium">¿Derivó en un negocio?</p>
+          <OutcomeToggles
+            value={outcome}
+            onChange={setOutcome}
+            disabled={pending}
+            size="default"
+          />
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Si derivó en alquiler o venta, la visita se muestra en verde.
+          </p>
+        </div>
+
+        {error ? (
+          <p className="text-sm text-[var(--destructive)]">{error}</p>
+        ) : null}
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            disabled={pending}
+            onClick={() => onSave({ comments, outcome })}
+          >
+            {pending ? "Guardando…" : "Guardar"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const ART_OFFSET_MS = -3 * 60 * 60 * 1000;
 
@@ -87,6 +224,40 @@ export function VisitBookingsPanel({
   const [view, setView] = useState<ViewMode>("calendar");
   const [weekAnchor, setWeekAnchor] = useState(() => new Date());
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const detailBooking = detailId
+    ? (bookings.find((b) => b.id === detailId) ?? null)
+    : null;
+
+  function setOutcome(id: string, outcome: VisitOutcome | null) {
+    startTransition(async () => {
+      await updateVisitBookingFollowUpAction(id, { outcome });
+      router.refresh();
+    });
+  }
+
+  function saveFollowUp(
+    id: string,
+    input: { comments: string; outcome: VisitOutcome | null },
+  ) {
+    startTransition(async () => {
+      const result = await updateVisitBookingFollowUpAction(id, input);
+      if (!result.ok) {
+        setFollowUpError(result.error);
+        return;
+      }
+      setFollowUpError(null);
+      setDetailId(null);
+      router.refresh();
+    });
+  }
+
+  function openFollowUp(id: string) {
+    setFollowUpError(null);
+    setDetailId(id);
+  }
 
   const slotRows = useMemo(
     () =>
@@ -233,9 +404,11 @@ export function VisitBookingsPanel({
                             <div
                               key={b.id}
                               className={`rounded-md border px-2 py-1.5 ${
-                                b.status === "COMPLETED"
-                                  ? "border-emerald-200 bg-emerald-50"
-                                  : "border-[var(--border)] bg-[var(--card)]"
+                                b.outcome
+                                  ? "border-emerald-500 bg-emerald-100"
+                                  : b.status === "COMPLETED"
+                                    ? "border-[var(--border)] bg-[var(--muted)]/60"
+                                    : "border-[var(--border)] bg-[var(--card)]"
                               }`}
                             >
                               <p className="line-clamp-1 font-medium">
@@ -259,6 +432,18 @@ export function VisitBookingsPanel({
                                   </option>
                                 ))}
                               </Select>
+                              {b.outcome ? (
+                                <p className="mt-1 font-medium text-emerald-700">
+                                  ✓ Derivó en {OUTCOME_LABEL[b.outcome].toLowerCase()}
+                                </p>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="mt-1 text-[var(--primary)] underline"
+                                onClick={() => openFollowUp(b.id)}
+                              >
+                                {b.comments ? "Ver comentarios" : "Comentarios / negocio"}
+                              </button>
                             </div>
                           ))}
                         </div>
@@ -284,12 +469,20 @@ export function VisitBookingsPanel({
                 <th className="px-4 py-3">Contacto</th>
                 <th className="px-4 py-3">Asignado a</th>
                 <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3">Derivó en negocio</th>
                 <th className="px-4 py-3 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {bookings.map((b) => (
-                <tr key={b.id} className="hover:bg-[var(--muted)]/30">
+                <tr
+                  key={b.id}
+                  className={
+                    b.outcome
+                      ? "bg-emerald-50 hover:bg-emerald-100/70"
+                      : "hover:bg-[var(--muted)]/30"
+                  }
+                >
                   <td className="px-4 py-3 font-medium capitalize">
                     {formatArtDisplay(new Date(b.startsAt))}
                   </td>
@@ -321,16 +514,32 @@ export function VisitBookingsPanel({
                       variant={
                         b.status === "RESERVED"
                           ? "warning"
-                          : b.status === "COMPLETED"
-                            ? "success"
-                            : "secondary"
+                          : "secondary"
                       }
                     >
                       {STATUS_LABEL[b.status]}
                     </Badge>
                   </td>
                   <td className="px-4 py-3">
+                    {b.status === "CANCELLED" ? (
+                      <span className="text-[var(--muted-foreground)]">—</span>
+                    ) : (
+                      <OutcomeToggles
+                        value={b.outcome}
+                        disabled={pending}
+                        onChange={(next) => setOutcome(b.id, next)}
+                      />
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
                     <div className="flex justify-end gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openFollowUp(b.id)}
+                      >
+                        {b.comments ? "Comentarios •" : "Comentarios"}
+                      </Button>
                       {b.status === "RESERVED" ? (
                         <>
                           <Button
@@ -359,6 +568,17 @@ export function VisitBookingsPanel({
           </table>
         </div>
       )}
+
+      {detailBooking ? (
+        <FollowUpDialog
+          key={detailBooking.id}
+          booking={detailBooking}
+          pending={pending}
+          error={followUpError}
+          onClose={() => setDetailId(null)}
+          onSave={(input) => saveFollowUp(detailBooking.id, input)}
+        />
+      ) : null}
     </div>
   );
 }

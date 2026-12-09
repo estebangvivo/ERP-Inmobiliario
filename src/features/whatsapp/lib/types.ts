@@ -61,6 +61,14 @@ export type WhatsAppInboxEvent = {
   payload?: Record<string, unknown>;
 };
 
+export type InboundWhatsAppMedia = {
+  mediaId: string;
+  mimeType?: string;
+  fileName?: string;
+  caption?: string;
+  voice?: boolean;
+};
+
 export type InboundWhatsAppMessage = {
   waMessageId: string;
   fromPhone: string;
@@ -69,6 +77,7 @@ export type InboundWhatsAppMessage = {
   body: string;
   messageType: string;
   interactiveId?: string;
+  media?: InboundWhatsAppMedia | null;
   raw: unknown;
 };
 
@@ -96,6 +105,11 @@ export type MessageListItem = {
   messageType: string;
   sentByUserName: string | null;
   createdAt: string;
+  mediaUrl: string | null;
+  mediaMimeType: string | null;
+  mediaFileName: string | null;
+  mediaSizeBytes: number | null;
+  hasMedia: boolean;
 };
 
 export const WHATSAPP_CHAT_STATUS_LABELS: Record<WhatsAppChatStatus, string> = {

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import type { WhatsAppCredentials } from "@/features/whatsapp/lib/config";
 import { resolveOrganizationForPhoneNumberId } from "@/features/whatsapp/lib/config";
 import {
+  downloadWhatsAppMedia,
   markWhatsAppMessageRead,
   sendWhatsAppText,
 } from "@/features/whatsapp/lib/meta-client";
@@ -11,6 +12,12 @@ import {
 } from "@/features/whatsapp/lib/bot-flow";
 import type { InboundWhatsAppMessage } from "@/features/whatsapp/lib/types";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
+import {
+  buildMediaBody,
+  defaultMediaFileName,
+  extractMediaFromWebhookMessage,
+  isWhatsAppMediaType,
+} from "@/features/whatsapp/lib/media";
 import { reopenClosedSessionToBot } from "@/features/whatsapp/services/handoff-service";
 import {
   recordInboundCustomerMessage,
@@ -25,7 +32,7 @@ type MetaWebhookPayload = {
       value?: {
         metadata?: { phone_number_id?: string };
         contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
-        messages?: Array<{
+        messages?: Array<Record<string, unknown> & {
           id: string;
           from: string;
           timestamp: string;
@@ -59,6 +66,7 @@ function extractInboundMessages(payload: MetaWebhookPayload): InboundWhatsAppMes
         let body = "";
         let interactiveId: string | undefined;
         const type = msg.type;
+        const media = extractMediaFromWebhookMessage(type, msg);
 
         if (type === "text" && msg.text?.body) {
           body = msg.text.body;
@@ -73,6 +81,13 @@ function extractInboundMessages(payload: MetaWebhookPayload): InboundWhatsAppMes
         } else if (type === "button" && msg.button) {
           body = msg.button.text ?? msg.button.payload ?? "";
           interactiveId = msg.button.payload;
+        } else if (media) {
+          body = buildMediaBody({
+            type,
+            caption: media.caption,
+            fileName: media.fileName,
+            voice: media.voice,
+          });
         } else {
           body = `[${type}]`;
         }
@@ -85,6 +100,7 @@ function extractInboundMessages(payload: MetaWebhookPayload): InboundWhatsAppMes
           body,
           messageType: type,
           interactiveId,
+          media,
           raw: msg,
         });
       }
@@ -166,6 +182,88 @@ async function sendLastResortBotHello(
   });
 }
 
+async function downloadAndAttachMedia(
+  inbound: InboundWhatsAppMessage,
+  credentials: WhatsAppCredentials,
+): Promise<{
+  mediaMetaId: string | null;
+  mediaMimeType: string | null;
+  mediaFileName: string | null;
+  mediaSizeBytes: number | null;
+  mediaData: Buffer | null;
+}> {
+  if (!inbound.media?.mediaId) {
+    return {
+      mediaMetaId: null,
+      mediaMimeType: null,
+      mediaFileName: null,
+      mediaSizeBytes: null,
+      mediaData: null,
+    };
+  }
+
+  const fileName = defaultMediaFileName({
+    type: inbound.messageType,
+    mimeType: inbound.media.mimeType,
+    fileName: inbound.media.fileName,
+    messageId: inbound.waMessageId,
+  });
+
+  try {
+    const downloaded = await downloadWhatsAppMedia(
+      credentials,
+      inbound.media.mediaId,
+    );
+    return {
+      mediaMetaId: inbound.media.mediaId,
+      mediaMimeType: downloaded.mimeType || inbound.media.mimeType || null,
+      mediaFileName: fileName,
+      mediaSizeBytes: downloaded.fileSize,
+      mediaData: downloaded.buffer,
+    };
+  } catch (err) {
+    console.warn(
+      "whatsapp media download failed",
+      inbound.waMessageId,
+      inbound.media.mediaId,
+      err,
+    );
+    return {
+      mediaMetaId: inbound.media.mediaId,
+      mediaMimeType: inbound.media.mimeType ?? null,
+      mediaFileName: fileName,
+      mediaSizeBytes: null,
+      mediaData: null,
+    };
+  }
+}
+
+async function sendMediaReceivedAck(
+  sessionId: string,
+  organizationId: string,
+  phone: string,
+  credentials: WhatsAppCredentials,
+) {
+  const body =
+    "Recibí tu archivo y ya quedó disponible para el equipo. Si querés, escribí tu consulta en texto o *menu*.";
+  try {
+    const waId = await sendWhatsAppText({
+      credentials,
+      toPhone: phone,
+      body,
+    });
+    await recordOutboundBotMessage({
+      sessionId,
+      organizationId,
+      body,
+      waMessageId: waId,
+      messageType: "text",
+    });
+  } catch (err) {
+    console.warn("whatsapp media ack failed", sessionId, err);
+  }
+}
+
 async function handleInboundMessage(
   inbound: InboundWhatsAppMessage,
   credentials: WhatsAppCredentials,
@@ -177,6 +275,8 @@ async function handleInboundMessage(
     waContactName: inbound.contactName,
   });
 
+  const mediaFields = await downloadAndAttachMedia(inbound, credentials);
+
   await recordInboundCustomerMessage({
     sessionId: created.id,
     organizationId,
@@ -184,6 +284,7 @@ async function handleInboundMessage(
     body: inbound.body,
     messageType: inbound.messageType,
     rawPayload: inbound.raw,
+    ...mediaFields,
   });
 
   await markWhatsAppMessageRead(credentials, inbound.waMessageId);
@@ -205,6 +306,38 @@ async function handleInboundMessage(
   }
 
   try {
+    // Media entrante: queda en la bandeja; el bot no interpreta el archivo como texto.
+    if (isWhatsAppMediaType(inbound.messageType)) {
+      if (session.status === "WAITING_AGENT") {
+        publishWhatsAppInboxEvent({
+          type: "session.updated",
+          organizationId,
+          sessionId: session.id,
+          payload: { status: session.status },
+        });
+        return;
+      }
+      if (session.status === "BOT_ACTIVE" || session.status === "CLOSED") {
+        const caption = inbound.media?.caption?.trim();
+        if (caption && session.status === "BOT_ACTIVE" && session.botStep) {
+          await processBotMessage({
+            session,
+            credentials,
+            body: caption,
+            interactiveId: undefined,
+          });
+          return;
+        }
+        await sendMediaReceivedAck(
+          session.id,
+          organizationId,
+          session.waContactPhone,
+          credentials,
+        );
+        return;
+      }
+    }
+
     // Tras derivar (esperando agente): gracias/chau no reinician el menú.
     if (session.status === "WAITING_AGENT") {
       if (isCourtesyOrFarewell(inbound.body)) {

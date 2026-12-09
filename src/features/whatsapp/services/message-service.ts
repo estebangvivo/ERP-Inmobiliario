@@ -1,6 +1,7 @@
 import type { WhatsAppMessageSenderType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
+import { whatsappMediaUrl } from "@/features/whatsapp/lib/media";
 
 export async function recordInboundCustomerMessage(input: {
   sessionId: string;
@@ -9,6 +10,11 @@ export async function recordInboundCustomerMessage(input: {
   body: string;
   messageType: string;
   rawPayload?: unknown;
+  mediaMetaId?: string | null;
+  mediaMimeType?: string | null;
+  mediaFileName?: string | null;
+  mediaSizeBytes?: number | null;
+  mediaData?: Buffer | null;
 }) {
   const existing = await prisma.whatsAppMessage.findUnique({
     where: { waMessageId: input.waMessageId },
@@ -26,6 +32,13 @@ export async function recordInboundCustomerMessage(input: {
       body: input.body,
       messageType: input.messageType,
       rawPayload: input.rawPayload as object | undefined,
+      mediaMetaId: input.mediaMetaId ?? null,
+      mediaMimeType: input.mediaMimeType ?? null,
+      mediaFileName: input.mediaFileName ?? null,
+      mediaSizeBytes: input.mediaSizeBytes ?? null,
+      mediaData: input.mediaData
+        ? new Uint8Array(input.mediaData)
+        : null,
     },
   });
 
@@ -129,10 +142,20 @@ export async function recordOutboundAgentMessage(input: {
 }
 
 export async function listSessionMessages(sessionId: string, organizationId: string) {
+  // No traemos mediaData acá: se sirve on-demand por /api/media/whatsapp-messages/[id].
   return prisma.whatsAppMessage.findMany({
     where: { sessionId, organizationId },
     orderBy: { createdAt: "asc" },
-    include: {
+    select: {
+      id: true,
+      direction: true,
+      senderType: true,
+      body: true,
+      messageType: true,
+      createdAt: true,
+      mediaMimeType: true,
+      mediaFileName: true,
+      mediaSizeBytes: true,
       sentByUser: { select: { name: true } },
     },
   });
@@ -141,6 +164,7 @@ export async function listSessionMessages(sessionId: string, organizationId: str
 export function mapMessageRow(
   m: Awaited<ReturnType<typeof listSessionMessages>>[number],
 ) {
+  const hasMedia = Boolean(m.mediaSizeBytes && m.mediaSizeBytes > 0);
   return {
     id: m.id,
     direction: m.direction,
@@ -149,5 +173,10 @@ export function mapMessageRow(
     messageType: m.messageType,
     sentByUserName: m.sentByUser?.name ?? null,
     createdAt: m.createdAt.toISOString(),
+    mediaUrl: hasMedia ? whatsappMediaUrl(m.id) : null,
+    mediaMimeType: m.mediaMimeType,
+    mediaFileName: m.mediaFileName,
+    mediaSizeBytes: m.mediaSizeBytes,
+    hasMedia,
   };
 }

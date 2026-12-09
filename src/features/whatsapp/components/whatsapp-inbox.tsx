@@ -14,6 +14,7 @@ import type {
   SessionListItem,
 } from "@/features/whatsapp/lib/types";
 import type { WhatsAppAgentArea } from "@prisma/client";
+import { cn } from "@/lib/utils";
 
 type ThreadData = {
   session: {
@@ -49,6 +50,7 @@ export function WhatsAppInbox({
   isAdmin?: boolean;
 }) {
   const router = useRouter();
+  const showThreadOnMobile = Boolean(selectedSessionId && thread);
 
   const onRealtime = useCallback(() => {
     router.refresh();
@@ -75,8 +77,13 @@ export function WhatsAppInbox({
         </Link>
       </div>
 
-      <div className="grid h-[min(72vh,820px)] min-h-[420px] gap-4 lg:grid-cols-[340px_1fr]">
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
+      <div className="grid h-[min(78dvh,820px)] min-h-[420px] gap-4 lg:grid-cols-[340px_1fr]">
+        <div
+          className={cn(
+            "flex min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]",
+            showThreadOnMobile ? "hidden lg:flex" : "flex",
+          )}
+        >
           <div className="shrink-0 border-b border-[var(--border)] px-4 py-3">
             <p className="text-sm font-semibold">Bandeja</p>
             <p className="text-xs text-[var(--muted-foreground)]">
@@ -95,13 +102,19 @@ export function WhatsAppInbox({
           </div>
         </div>
 
-        <div className="min-h-0 min-w-0">
+        <div
+          className={cn(
+            "min-h-0 min-w-0",
+            showThreadOnMobile ? "block" : "hidden lg:block",
+          )}
+        >
           {thread ? (
             <ChatThread
               session={thread.session}
               messages={thread.messages}
               canReply={configured}
               currentUserId={currentUserId}
+              mobileBackHref="/whatsapp"
             />
           ) : (
             <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] p-8 text-sm text-[var(--muted-foreground)]">

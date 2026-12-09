@@ -173,11 +173,11 @@ export default async function PropiedadesPage({
         headers={[
           "Propiedad",
           { label: "Estado", className: "hidden sm:table-cell" },
-          "Tipo",
-          "Operación",
+          { label: "Tipo", className: "hidden md:table-cell" },
+          { label: "Operación", className: "hidden md:table-cell" },
           "Precio",
-          "Portal",
-          "Propietario",
+          { label: "Portal", className: "hidden sm:table-cell" },
+          { label: "Propietario", className: "hidden lg:table-cell" },
           "",
         ]}
         empty={total === 0}
@@ -215,12 +215,16 @@ export default async function PropiedadesPage({
                 {STATUS_LABELS[property.status]}
               </Badge>
             </td>
-            <td className="px-4 py-3">{PROPERTY_TYPE_LABELS[property.propertyType]}</td>
-            <td className="px-4 py-3">{OPERATION_LABELS[property.operationType]}</td>
+            <td className="hidden px-4 py-3 md:table-cell">
+              {PROPERTY_TYPE_LABELS[property.propertyType]}
+            </td>
+            <td className="hidden px-4 py-3 md:table-cell">
+              {OPERATION_LABELS[property.operationType]}
+            </td>
             <td className="px-4 py-3 font-medium">
               {formatPropertyPrices(property)}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 sm:table-cell">
               {staff ? (
                 <PropertyPublicToggle
                   propertyId={property.id}
@@ -232,7 +236,7 @@ export default async function PropiedadesPage({
                 <span className="text-xs text-[var(--muted-foreground)]">No</span>
               )}
             </td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] lg:table-cell">
               {property.ownerships[0]?.owner ? (
                 <Link
                   href={`/personas/${property.ownerships[0].owner.id}`}
@@ -246,7 +250,10 @@ export default async function PropiedadesPage({
             </td>
             <td className="px-4 py-3 text-right">
               <div className="flex justify-end gap-2">
-                <Link href={`/gestion/propiedades/${property.id}/historial`}>
+                <Link
+                  href={`/gestion/propiedades/${property.id}/historial`}
+                  className="hidden sm:inline-flex"
+                >
                   <Button size="sm" variant="outline">
                     Historial
                   </Button>
@@ -255,7 +262,13 @@ export default async function PropiedadesPage({
                   <Link href={`/gestion/propiedades/${property.id}`}>
                     <Button size="sm" variant="outline">Editar</Button>
                   </Link>
-                ) : null}
+                ) : (
+                  <Link href={`/gestion/propiedades/${property.id}/historial`}>
+                    <Button size="sm" variant="outline">
+                      Ver
+                    </Button>
+                  </Link>
+                )}
               </div>
             </td>
           </tr>

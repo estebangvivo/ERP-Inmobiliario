@@ -85,11 +85,13 @@ export function ChatThread({
   messages,
   canReply,
   currentUserId,
+  mobileBackHref,
 }: {
   session: ThreadSession;
   messages: MessageListItem[];
   canReply: boolean;
   currentUserId: string;
+  mobileBackHref?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -124,8 +126,16 @@ export function ChatThread({
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
       <div className="shrink-0 border-b border-[var(--border)] px-4 py-3">
+        {mobileBackHref ? (
+          <Link
+            href={mobileBackHref}
+            className="mb-2 inline-flex items-center text-xs font-medium text-[var(--primary)] hover:underline lg:hidden"
+          >
+            ← Volver a la bandeja
+          </Link>
+        ) : null}
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <p className="font-semibold">
               {session.waContactName ?? session.waContactPhone}
             </p>
@@ -137,7 +147,7 @@ export function ChatThread({
                 : ""}
             </p>
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex max-w-full flex-wrap gap-1">
             {session.status === "WAITING_AGENT" ? (
               <Button
                 type="button"
@@ -178,7 +188,7 @@ export function ChatThread({
               href={`/whatsapp/equipo?from=${session.id}`}
               className="inline-flex h-8 items-center rounded-md border border-[var(--border)] px-3 text-xs font-medium hover:bg-[var(--muted)]"
             >
-              Consultar con agente
+              Consultar equipo
             </Link>
           </div>
         </div>

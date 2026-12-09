@@ -126,11 +126,11 @@ export default async function ServiciosPage({
           <DataTable
             headers={[
               "Período",
-              "Alcance",
-              "Categoría",
+              { label: "Alcance", className: "hidden md:table-cell" },
+              { label: "Categoría", className: "hidden sm:table-cell" },
               "Concepto",
               "Monto",
-              "OP",
+              { label: "OP", className: "hidden sm:table-cell" },
               "",
             ]}
             empty={costsTotal === 0}
@@ -140,14 +140,14 @@ export default async function ServiciosPage({
                 <td className="px-4 py-3 font-medium">
                   {c.periodMonth}/{c.periodYear}
                 </td>
-                <td className="px-4 py-3 text-sm">
+                <td className="hidden px-4 py-3 text-sm md:table-cell">
                   {c.complex
                     ? `Edificio · ${c.complex.name}`
                     : c.property
                       ? `Propiedad · ${c.property.title}`
                       : "—"}
                 </td>
-                <td className="px-4 py-3">
+                <td className="hidden px-4 py-3 sm:table-cell">
                   <Badge
                     variant={
                       c.category === "WORKS"
@@ -160,11 +160,20 @@ export default async function ServiciosPage({
                     {SERVICE_COST_CATEGORY_LABELS[c.category]}
                   </Badge>
                 </td>
-                <td className="px-4 py-3">{c.concept}</td>
+                <td className="px-4 py-3">
+                  <p>{c.concept}</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground)] md:hidden">
+                    {c.complex
+                      ? c.complex.name
+                      : c.property
+                        ? c.property.title
+                        : "—"}
+                  </p>
+                </td>
                 <td className="px-4 py-3">
                   {formatMoney(c.amount.toString(), c.currency)}
                 </td>
-                <td className="px-4 py-3 text-sm">
+                <td className="hidden px-4 py-3 text-sm sm:table-cell">
                   {c.paymentOrder ? (
                     <Link
                       href={`/tesoreria/ordenes-pago/${c.paymentOrder.id}`}
@@ -206,12 +215,12 @@ export default async function ServiciosPage({
         <DataTable
           headers={[
             "Período",
-            "Edificio",
-            "Tipo",
+            { label: "Edificio", className: "hidden md:table-cell" },
+            { label: "Tipo", className: "hidden sm:table-cell" },
             "Concepto",
             "Total",
-            "Unidades",
-            "Inquilino",
+            { label: "Unidades", className: "hidden sm:table-cell" },
+            { label: "Inquilino", className: "hidden lg:table-cell" },
           ]}
           empty={expTotal === 0}
         >
@@ -220,14 +229,17 @@ export default async function ServiciosPage({
               <td className="px-4 py-3 font-medium">
                 {e.periodMonth}/{e.periodYear}
               </td>
-              <td className="px-4 py-3">{e.complex.name}</td>
-              <td className="px-4 py-3">
+              <td className="hidden px-4 py-3 md:table-cell">{e.complex.name}</td>
+              <td className="hidden px-4 py-3 sm:table-cell">
                 <Badge variant={e.type === "ORDINARY" ? "secondary" : "warning"}>
                   {e.type === "ORDINARY" ? "Ordinario" : "Extraordinario"}
                 </Badge>
               </td>
               <td className="px-4 py-3">
                 <p>{e.concept}</p>
+                <p className="text-xs text-[var(--muted-foreground)] md:hidden">
+                  {e.complex.name}
+                </p>
                 <p className="text-xs text-[var(--muted-foreground)]">
                   {e.allocations
                     .map(
@@ -240,8 +252,10 @@ export default async function ServiciosPage({
               <td className="px-4 py-3">
                 {formatMoney(e.totalAmount.toString(), e.currency)}
               </td>
-              <td className="px-4 py-3">{e.allocations.length}</td>
-              <td className="px-4 py-3">
+              <td className="hidden px-4 py-3 sm:table-cell">
+                {e.allocations.length}
+              </td>
+              <td className="hidden px-4 py-3 lg:table-cell">
                 {e.billToTenant ? "Sí" : "No (owner)"}
               </td>
             </tr>

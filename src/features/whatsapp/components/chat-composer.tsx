@@ -196,7 +196,7 @@ export function ChatComposer({
         <p className="mb-2 text-xs text-[var(--destructive)]">{error}</p>
       ) : null}
 
-      <div className="flex gap-2">
+      <div className="flex items-end gap-2 pb-[env(safe-area-inset-bottom)]">
         <input
           ref={fileInputRef}
           id={inputId}
@@ -214,6 +214,7 @@ export function ChatComposer({
           type="button"
           variant="outline"
           size="icon"
+          className="shrink-0"
           disabled={disabled || pending}
           title="Adjuntar archivo"
           onClick={() => fileInputRef.current?.click()}
@@ -230,10 +231,10 @@ export function ChatComposer({
           }
           disabled={disabled || pending}
           required={files.length === 0}
-          className="flex-1"
+          className="min-w-0 flex-1"
           onPaste={handlePaste}
         />
-        <Button type="submit" disabled={disabled || pending}>
+        <Button type="submit" className="shrink-0" disabled={disabled || pending}>
           {pending ? "…" : "Enviar"}
         </Button>
       </div>

@@ -73,14 +73,28 @@ export default async function ComplejosPage({
         <Button type="submit" variant="secondary">Filtrar</Button>
       </FilterBar>
       <DataTable
-        headers={["Nombre", "Dirección", "Ciudad", "Unidades", ""]}
+        headers={[
+          "Nombre",
+          { label: "Dirección", className: "hidden sm:table-cell" },
+          { label: "Ciudad", className: "hidden md:table-cell" },
+          "Unidades",
+          "",
+        ]}
         empty={total === 0}
       >
         {complexes.map((c) => (
           <tr key={c.id} className="hover:bg-[var(--muted)]/40">
-            <td className="px-4 py-3 font-medium">{c.name}</td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">{c.address}</td>
-            <td className="px-4 py-3">{c.city}</td>
+            <td className="px-4 py-3">
+              <p className="font-medium">{c.name}</p>
+              <p className="text-xs text-[var(--muted-foreground)] sm:hidden">
+                {c.address}
+                {c.city ? ` · ${c.city}` : ""}
+              </p>
+            </td>
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] sm:table-cell">
+              {c.address}
+            </td>
+            <td className="hidden px-4 py-3 md:table-cell">{c.city}</td>
             <td className="px-4 py-3">{c._count.units}</td>
             <td className="px-4 py-3 text-right">
               <Link href={`/complejos/${c.id}`}>

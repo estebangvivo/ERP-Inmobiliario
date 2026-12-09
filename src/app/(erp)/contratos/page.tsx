@@ -227,10 +227,10 @@ export default async function ContratosPage({
         headers={[
           "Código",
           "Propiedad",
-          "Inquilino",
+          { label: "Inquilino", className: "hidden md:table-cell" },
           "Alquiler",
-          "Vigencia",
-          "Estado",
+          { label: "Vigencia", className: "hidden sm:table-cell" },
+          { label: "Estado", className: "hidden sm:table-cell" },
           "",
         ]}
         empty={total === 0}
@@ -239,14 +239,29 @@ export default async function ContratosPage({
           const tenant = c.parties.find((p) => p.role === "TENANT")?.user;
           return (
             <tr key={c.id} className="hover:bg-[var(--muted)]/40">
-              <td className="px-4 py-3 font-medium">{c.code}</td>
+              <td className="px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{c.code}</span>
+                  <Badge
+                    className="shrink-0 sm:hidden"
+                    variant={c.status === "ACTIVE" ? "success" : "secondary"}
+                  >
+                    {CONTRACT_STATUS_LABELS[c.status]}
+                  </Badge>
+                </div>
+              </td>
               <td className="px-4 py-3">
                 <PropertyHistoryLink
                   id={c.property.id}
                   title={c.property.title}
                 />
+                {tenant ? (
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground)] md:hidden">
+                    <PersonNameLink id={tenant.id} name={tenant.name} />
+                  </p>
+                ) : null}
               </td>
-              <td className="px-4 py-3 text-[var(--muted-foreground)]">
+              <td className="hidden px-4 py-3 text-[var(--muted-foreground)] md:table-cell">
                 {tenant ? (
                   <PersonNameLink id={tenant.id} name={tenant.name} />
                 ) : (
@@ -256,10 +271,10 @@ export default async function ContratosPage({
               <td className="px-4 py-3">
                 {formatMoney(c.initialRent.toString(), c.currency)}
               </td>
-              <td className="px-4 py-3 text-xs text-[var(--muted-foreground)]">
+              <td className="hidden px-4 py-3 text-xs text-[var(--muted-foreground)] sm:table-cell">
                 {formatDateOnly(c.startDate)} → {formatDateOnly(c.endDate)}
               </td>
-              <td className="px-4 py-3">
+              <td className="hidden px-4 py-3 sm:table-cell">
                 <Badge variant={c.status === "ACTIVE" ? "success" : "secondary"}>
                   {CONTRACT_STATUS_LABELS[c.status]}
                 </Badge>

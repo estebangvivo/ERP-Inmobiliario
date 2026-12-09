@@ -57,9 +57,12 @@ export default async function VentasPage({
         defaultPropertyId={propertyId}
       />
 
-      <div className="grid gap-4 lg:grid-cols-5">
+      <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 lg:grid lg:snap-none lg:grid-cols-5 lg:overflow-visible lg:pb-0">
         {byStage.map(({ stage, items }) => (
-          <Card key={stage} className="min-h-[200px]">
+          <Card
+            key={stage}
+            className="min-h-[200px] w-[min(85vw,20rem)] shrink-0 snap-start lg:w-auto lg:shrink"
+          >
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium">
                 {SALE_DEAL_STAGE_LABELS[stage]}{" "}

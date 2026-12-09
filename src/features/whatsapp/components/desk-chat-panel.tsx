@@ -238,8 +238,13 @@ export function DeskChatPanel({
         </section>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
-        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
+      <div className="grid h-[min(78dvh,820px)] min-h-[420px] gap-4 lg:grid-cols-[300px_1fr]">
+        <div
+          className={cn(
+            "min-h-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]",
+            selectedThreadId && thread && !showNew ? "hidden lg:block" : "block",
+          )}
+        >
           <div className="border-b border-[var(--border)] px-4 py-3 text-sm font-semibold">
             Hilos
           </div>
@@ -248,7 +253,7 @@ export function DeskChatPanel({
               Todavía no hay chats internos.
             </p>
           ) : (
-            <ul className="divide-y divide-[var(--border)]">
+            <ul className="max-h-full divide-y divide-[var(--border)] overflow-y-auto">
               {threads.map((t) => (
                 <li key={t.id}>
                   <button
@@ -297,10 +302,23 @@ export function DeskChatPanel({
           )}
         </div>
 
-        <div className="flex min-h-[420px] flex-col rounded-xl border border-[var(--border)] bg-[var(--card)]">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col rounded-xl border border-[var(--border)] bg-[var(--card)]",
+            selectedThreadId && thread && !showNew
+              ? "flex"
+              : "hidden lg:flex",
+          )}
+        >
           {thread ? (
             <>
-              <div className="border-b border-[var(--border)] px-4 py-3">
+              <div className="shrink-0 border-b border-[var(--border)] px-4 py-3">
+                <Link
+                  href="/whatsapp/equipo"
+                  className="mb-2 inline-flex items-center text-xs font-medium text-[var(--primary)] hover:underline lg:hidden"
+                >
+                  ← Volver a hilos
+                </Link>
                 <p className="font-semibold">
                   {thread.title || otherParticipants || "Chat interno"}
                 </p>

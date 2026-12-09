@@ -29,45 +29,36 @@ export default async function ChequesPage({ searchParams }: PageProps) {
   return (
     <div className="space-y-6">
       <PageHeader title="Cheques" description="Cartera, entregados y rechazados." />
-      <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)]">
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="bg-[var(--muted)]/60 text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
-            <tr>
-              <th className="px-4 py-3 font-medium">Número</th>
-              <th className="px-4 py-3 font-medium">Banco</th>
-              <th className="px-4 py-3 font-medium">Vencimiento</th>
-              <th className="px-4 py-3 font-medium">Estado</th>
-              <th className="px-4 py-3 text-right font-medium">Monto</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border)]">
-            {checks.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-4 py-10 text-center text-[var(--muted-foreground)]"
-                >
-                  No hay cheques para mostrar.
-                </td>
-              </tr>
-            ) : (
-              checks.map((c) => (
-                <tr key={c.id} className="hover:bg-[var(--muted)]/40">
-                  <td className="px-4 py-3">{c.number}</td>
-                  <td className="px-4 py-3">{c.bank}</td>
-                  <td className="px-4 py-3">
-                    {c.dueDate ? formatDateAR(c.dueDate) : "—"}
-                  </td>
-                  <td className="px-4 py-3">{CHECK_STATUS_LABEL[c.status]}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">
-                    {formatMoney(c.amount, c.currency)}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      {checks.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] px-6 py-12 text-center text-sm text-[var(--muted-foreground)]">
+          No hay cheques para mostrar.
+        </div>
+      ) : (
+        <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--card)] px-4">
+          {checks.map((c) => (
+            <li
+              key={c.id}
+              className="flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {c.number}{" "}
+                  <span className="ml-1 rounded bg-[var(--muted)] px-1.5 py-0.5 text-xs font-normal text-[var(--muted-foreground)]">
+                    {CHECK_STATUS_LABEL[c.status]}
+                  </span>
+                </p>
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  {c.bank}
+                  {c.dueDate ? ` · vence ${formatDateAR(c.dueDate)}` : ""}
+                </p>
+              </div>
+              <p className="font-medium tabular-nums">
+                {formatMoney(c.amount, c.currency)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
       <ListPagination
         page={page}
         pageSize={pageSize}

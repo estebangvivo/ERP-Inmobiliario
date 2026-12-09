@@ -377,39 +377,63 @@ export function UsersAdminPanel({
       )}
 
       <DataTable
-        headers={["Nombre", "Email", "Teléfono", "Rol", "Área", "Módulos", "Estado", ""]}
+        headers={[
+          "Nombre",
+          { label: "Email", className: "hidden md:table-cell" },
+          { label: "Teléfono", className: "hidden lg:table-cell" },
+          "Rol",
+          { label: "Área", className: "hidden sm:table-cell" },
+          { label: "Módulos", className: "hidden lg:table-cell" },
+          { label: "Estado", className: "hidden sm:table-cell" },
+          "",
+        ]}
         empty={users.length === 0}
       >
         {users.map((user) => (
           <tr key={user.membershipId} className="hover:bg-[var(--muted)]/40">
-            <td className="px-4 py-3 font-medium">{user.name}</td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">
+            <td className="px-4 py-3">
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium">{user.name}</p>
+                  <p className="text-xs text-[var(--muted-foreground)] md:hidden">
+                    {user.email}
+                  </p>
+                </div>
+                <Badge
+                  className="shrink-0 sm:hidden"
+                  variant={user.isActive ? "success" : "danger"}
+                >
+                  {user.isActive ? "Activo" : "Inactivo"}
+                </Badge>
+              </div>
+            </td>
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] md:table-cell">
               {user.email}
             </td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] lg:table-cell">
               {user.phone || user.phone2 || "—"}
             </td>
             <td className="px-4 py-3">
               <Badge variant="secondary">{ROLE_LABELS[user.role]}</Badge>
             </td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] sm:table-cell">
               {user.role === "AGENT" ? (user.areaName ?? "—") : "—"}
             </td>
-            <td className="px-4 py-3 text-xs text-[var(--muted-foreground)]">
+            <td className="hidden px-4 py-3 text-xs text-[var(--muted-foreground)] lg:table-cell">
               {user.role === "ADMIN"
                 ? "Todos"
                 : user.allowedModules.length > 0
                   ? user.allowedModules.join(", ")
                   : "Por defecto"}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 sm:table-cell">
               <Badge variant={user.isActive ? "success" : "danger"}>
                 {user.isActive ? "Activo" : "Inactivo"}
               </Badge>
             </td>
             <td className="px-4 py-3">
               <div className="flex justify-end gap-2">
-                <Link href={`/personas/${user.userId}`}>
+                <Link href={`/personas/${user.userId}`} className="hidden sm:inline-flex">
                   <Button size="sm" variant="outline">
                     Historial
                   </Button>
@@ -428,6 +452,7 @@ export function UsersAdminPanel({
                 <Button
                   size="sm"
                   variant="outline"
+                  className="hidden sm:inline-flex"
                   onClick={() => handleRemove(user.userId)}
                   disabled={pending}
                 >

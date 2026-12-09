@@ -154,35 +154,59 @@ export default async function CobrosPage({
       </FilterBar>
 
       <DataTable
-        headers={["Cuota", "Tipo", "Contrato", "Propiedad", "Total", "Pagado", "Estado", ""]}
+        headers={[
+          "Cuota",
+          { label: "Tipo", className: "hidden sm:table-cell" },
+          { label: "Contrato", className: "hidden md:table-cell" },
+          { label: "Propiedad", className: "hidden lg:table-cell" },
+          "Total",
+          { label: "Pagado", className: "hidden sm:table-cell" },
+          { label: "Estado", className: "hidden sm:table-cell" },
+          "",
+        ]}
         empty={total === 0}
       >
         {bills.map((bill) => (
           <tr key={bill.id} className="hover:bg-[var(--muted)]/40">
-            <td className="px-4 py-3 font-medium">
-              {formatInstallmentLabel({
-                contractStart: bill.contract.startDate,
-                contractEnd: bill.contract.endDate,
-                periodYear: bill.periodYear,
-                periodMonth: bill.periodMonth,
-              })}
-            </td>
             <td className="px-4 py-3">
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium">
+                    {formatInstallmentLabel({
+                      contractStart: bill.contract.startDate,
+                      contractEnd: bill.contract.endDate,
+                      periodYear: bill.periodYear,
+                      periodMonth: bill.periodMonth,
+                    })}
+                  </p>
+                  <p className="text-xs text-[var(--muted-foreground)] sm:hidden">
+                    {bill.contract.code} · {bill.contract.property.title}
+                  </p>
+                </div>
+                <Badge
+                  className="shrink-0 sm:hidden"
+                  variant={statusVariant(bill.status)}
+                >
+                  {BILL_STATUS_LABELS[bill.status]}
+                </Badge>
+              </div>
+            </td>
+            <td className="hidden px-4 py-3 sm:table-cell">
               <Badge variant={bill.kind === "SERVICES" ? "warning" : "secondary"}>
                 {TENANT_BILL_KIND_LABELS[bill.kind]}
               </Badge>
             </td>
-            <td className="px-4 py-3">{bill.contract.code}</td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">
+            <td className="hidden px-4 py-3 md:table-cell">{bill.contract.code}</td>
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] lg:table-cell">
               {bill.contract.property.title}
             </td>
             <td className="px-4 py-3">
               {formatMoney(bill.totalAmount.toString(), bill.currency)}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 sm:table-cell">
               {formatMoney(bill.paidAmount.toString(), bill.currency)}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 sm:table-cell">
               <Badge variant={statusVariant(bill.status)}>
                 {BILL_STATUS_LABELS[bill.status]}
               </Badge>

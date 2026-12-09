@@ -167,10 +167,10 @@ export default async function ContratosPorVencerPage({
         headers={[
           "Código",
           "Propiedad",
-          "Inquilino",
+          { label: "Inquilino", className: "hidden md:table-cell" },
           "Fin",
-          "Alquiler inicial",
-          "Estado",
+          { label: "Alquiler inicial", className: "hidden sm:table-cell" },
+          { label: "Estado", className: "hidden sm:table-cell" },
           ...(staff ? [""] : []),
         ]}
         empty={contracts.length === 0}
@@ -180,20 +180,33 @@ export default async function ContratosPorVencerPage({
           return (
             <tr key={c.id} className="hover:bg-[var(--muted)]/40">
               <td className="px-4 py-3">
-                <Link
-                  href={`/contratos/${c.id}`}
-                  className="font-medium text-[var(--primary)] hover:underline"
-                >
-                  {c.code}
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/contratos/${c.id}`}
+                    className="font-medium text-[var(--primary)] hover:underline"
+                  >
+                    {c.code}
+                  </Link>
+                  <Badge
+                    className="shrink-0 sm:hidden"
+                    variant={c.status === "ACTIVE" ? "success" : "secondary"}
+                  >
+                    {CONTRACT_STATUS_LABELS[c.status]}
+                  </Badge>
+                </div>
               </td>
               <td className="px-4 py-3">
                 <PropertyHistoryLink
                   id={c.property.id}
                   title={c.property.title}
                 />
+                {tenant ? (
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground)] md:hidden">
+                    <PersonNameLink id={tenant.id} name={tenant.name} />
+                  </p>
+                ) : null}
               </td>
-              <td className="px-4 py-3 text-[var(--muted-foreground)]">
+              <td className="hidden px-4 py-3 text-[var(--muted-foreground)] md:table-cell">
                 {tenant ? (
                   <PersonNameLink id={tenant.id} name={tenant.name} />
                 ) : (
@@ -201,10 +214,10 @@ export default async function ContratosPorVencerPage({
                 )}
               </td>
               <td className="px-4 py-3">{formatDateOnly(c.endDate)}</td>
-              <td className="px-4 py-3">
+              <td className="hidden px-4 py-3 sm:table-cell">
                 {formatMoney(c.initialRent.toString(), c.currency)}
               </td>
-              <td className="px-4 py-3">
+              <td className="hidden px-4 py-3 sm:table-cell">
                 <Badge
                   variant={c.status === "ACTIVE" ? "success" : "secondary"}
                 >

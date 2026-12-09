@@ -82,22 +82,42 @@ export default async function LeadsPage({
       </FilterBar>
 
       <DataTable
-        headers={["Fecha", "Contacto", "Propiedad", "Mensaje", "Estado", ""]}
+        headers={[
+          { label: "Fecha", className: "hidden sm:table-cell" },
+          "Contacto",
+          { label: "Propiedad", className: "hidden md:table-cell" },
+          { label: "Mensaje", className: "hidden lg:table-cell" },
+          { label: "Estado", className: "hidden sm:table-cell" },
+          "",
+        ]}
         empty={total === 0}
       >
         {leads.map((lead) => (
           <tr key={lead.id}>
-            <td className="px-4 py-3 text-xs text-[var(--muted-foreground)]">
+            <td className="hidden px-4 py-3 text-xs text-[var(--muted-foreground)] sm:table-cell">
               {formatDateOnly(lead.createdAt)}
             </td>
             <td className="px-4 py-3">
-              <p className="font-medium">{lead.name}</p>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                {lead.email}
-                {lead.phone ? ` · ${lead.phone}` : ""}
-              </p>
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium">{lead.name}</p>
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    {lead.email}
+                    {lead.phone ? ` · ${lead.phone}` : ""}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground)] sm:hidden">
+                    {formatDateOnly(lead.createdAt)}
+                  </p>
+                </div>
+                <Badge
+                  className="shrink-0 sm:hidden"
+                  variant={lead.status === "NEW" ? "warning" : "secondary"}
+                >
+                  {LEAD_STATUS_LABELS[lead.status]}
+                </Badge>
+              </div>
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 md:table-cell">
               {lead.property && orgSlug ? (
                 <Link
                   href={publicPropertyPath(orgSlug, lead.property.slug)}
@@ -110,10 +130,10 @@ export default async function LeadsPage({
                 "—"
               )}
             </td>
-            <td className="max-w-xs truncate px-4 py-3 text-sm text-[var(--muted-foreground)]">
+            <td className="hidden max-w-xs truncate px-4 py-3 text-sm text-[var(--muted-foreground)] lg:table-cell">
               {lead.message}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 sm:table-cell">
               <Badge variant={lead.status === "NEW" ? "warning" : "secondary"}>
                 {LEAD_STATUS_LABELS[lead.status]}
               </Badge>

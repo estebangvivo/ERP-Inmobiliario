@@ -122,21 +122,32 @@ export default async function TesoreriaCuentasPage({
         <DataTable
           headers={[
             "Inquilino",
-            "Email",
-            "Cuotas abiertas",
+            { label: "Email", className: "hidden md:table-cell" },
+            { label: "Cuotas abiertas", className: "hidden sm:table-cell" },
             "Deuda",
-            "Venc. más antiguo",
+            { label: "Venc. más antiguo", className: "hidden sm:table-cell" },
             "",
           ]}
           empty={tenantSlice.total === 0}
         >
           {tenantSlice.items.map((r) => (
             <tr key={r.tenantId} className="hover:bg-[var(--muted)]/40">
-              <td className="px-4 py-3 font-medium">{r.tenantName}</td>
-              <td className="px-4 py-3 text-[var(--muted-foreground)]">
+              <td className="px-4 py-3">
+                <p className="font-medium">{r.tenantName}</p>
+                <p className="text-xs text-[var(--muted-foreground)] md:hidden">
+                  {r.tenantEmail}
+                </p>
+                <p className="text-xs text-[var(--muted-foreground)] sm:hidden">
+                  {r.openBills} cuota{r.openBills === 1 ? "" : "s"}
+                  {r.oldestDueDate
+                    ? ` · venc. ${formatDateOnly(r.oldestDueDate)}`
+                    : ""}
+                </p>
+              </td>
+              <td className="hidden px-4 py-3 text-[var(--muted-foreground)] md:table-cell">
                 {r.tenantEmail}
               </td>
-              <td className="px-4 py-3">{r.openBills}</td>
+              <td className="hidden px-4 py-3 sm:table-cell">{r.openBills}</td>
               <td className="px-4 py-3 font-semibold">
                 {Object.entries(r.balanceByCurrency)
                   .map(([currency, amount]) =>
@@ -147,13 +158,13 @@ export default async function TesoreriaCuentasPage({
                   )
                   .join(" · ")}
               </td>
-              <td className="px-4 py-3 text-sm">
+              <td className="hidden px-4 py-3 text-sm sm:table-cell">
                 {r.oldestDueDate ? formatDateOnly(r.oldestDueDate) : "—"}
               </td>
               <td className="px-4 py-3 text-right">
                 <Link href={`/tesoreria/cuentas/inquilinos/${r.tenantId}`}>
                   <Button size="sm" variant="outline">
-                    Ver deuda
+                    Ver
                   </Button>
                 </Link>
               </td>

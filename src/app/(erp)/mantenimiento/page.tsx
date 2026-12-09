@@ -78,22 +78,52 @@ export default async function MantenimientoPage({
       ) : null}
 
       <DataTable
-        headers={["Código", "Título", "Propiedad", "Proveedor", "Cargo", "Estado", "Facturas", ""]}
+        headers={[
+          "Código",
+          "Título",
+          { label: "Propiedad", className: "hidden md:table-cell" },
+          { label: "Proveedor", className: "hidden lg:table-cell" },
+          { label: "Cargo", className: "hidden sm:table-cell" },
+          { label: "Estado", className: "hidden sm:table-cell" },
+          { label: "Facturas", className: "hidden sm:table-cell" },
+          "",
+        ]}
         empty={total === 0}
       >
         {workOrders.map((wo) => (
           <tr key={wo.id}>
-            <td className="px-4 py-3 font-medium">{wo.code}</td>
-            <td className="px-4 py-3">{wo.title}</td>
-            <td className="px-4 py-3 text-[var(--muted-foreground)]">{wo.property.title}</td>
-            <td className="px-4 py-3">{wo.assignee?.name ?? "—"}</td>
-            <td className="px-4 py-3 text-xs">{COST_BEARER_LABELS[wo.costBearer]}</td>
             <td className="px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{wo.code}</span>
+                <Badge
+                  className="shrink-0 sm:hidden"
+                  variant={wo.status === "COMPLETED" ? "success" : "secondary"}
+                >
+                  {WORK_ORDER_STATUS_LABELS[wo.status]}
+                </Badge>
+              </div>
+            </td>
+            <td className="px-4 py-3">
+              <p>{wo.title}</p>
+              <p className="mt-0.5 text-xs text-[var(--muted-foreground)] md:hidden">
+                {wo.property.title}
+              </p>
+            </td>
+            <td className="hidden px-4 py-3 text-[var(--muted-foreground)] md:table-cell">
+              {wo.property.title}
+            </td>
+            <td className="hidden px-4 py-3 lg:table-cell">
+              {wo.assignee?.name ?? "—"}
+            </td>
+            <td className="hidden px-4 py-3 text-xs sm:table-cell">
+              {COST_BEARER_LABELS[wo.costBearer]}
+            </td>
+            <td className="hidden px-4 py-3 sm:table-cell">
               <Badge variant={wo.status === "COMPLETED" ? "success" : "secondary"}>
                 {WORK_ORDER_STATUS_LABELS[wo.status]}
               </Badge>
             </td>
-            <td className="px-4 py-3">{wo._count.invoices}</td>
+            <td className="hidden px-4 py-3 sm:table-cell">{wo._count.invoices}</td>
             <td className="px-4 py-3 text-right">
               <Link href={`/mantenimiento/${wo.id}`}>
                 <Button size="sm" variant="outline">Ver</Button>

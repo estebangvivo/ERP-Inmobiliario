@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { VisitOutcome } from "@prisma/client";
 import { Button } from "@/components/ui/button";
@@ -221,7 +221,7 @@ export function VisitBookingsPanel({
   staff: VisitStaffOption[];
   schedule: VisitScheduleConfig;
 }) {
-  const [view, setView] = useState<ViewMode>("calendar");
+  const [view, setView] = useState<ViewMode>("list");
   const [weekAnchor, setWeekAnchor] = useState(() => new Date());
   const [pending, startTransition] = useTransition();
   const router = useRouter();
@@ -230,6 +230,12 @@ export function VisitBookingsPanel({
   const detailBooking = detailId
     ? (bookings.find((b) => b.id === detailId) ?? null)
     : null;
+
+  useEffect(() => {
+    if (window.matchMedia("(min-width: 768px)").matches) {
+      setView("calendar");
+    }
+  }, []);
 
   function setOutcome(id: string, outcome: VisitOutcome | null) {
     startTransition(async () => {

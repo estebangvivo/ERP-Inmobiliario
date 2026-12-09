@@ -92,23 +92,50 @@ export default async function RendicionesPage({
       ) : null}
 
       <DataTable
-        headers={["Código", "Propietario", "Período", "Bruto", "Neto", "Estado", ""]}
+        headers={[
+          "Código",
+          "Propietario",
+          { label: "Período", className: "hidden sm:table-cell" },
+          { label: "Bruto", className: "hidden md:table-cell" },
+          "Neto",
+          { label: "Estado", className: "hidden sm:table-cell" },
+          "",
+        ]}
         empty={total === 0}
       >
         {settlements.map((s) => (
           <tr key={s.id} data-testid={`settlement-row-${s.code}`}>
-            <td className="px-4 py-3 font-medium">{s.code}</td>
-            <td className="px-4 py-3">{s.owner.name}</td>
             <td className="px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{s.code}</span>
+                <Badge
+                  className="shrink-0 sm:hidden"
+                  variant={
+                    s.status === "PAID"
+                      ? "success"
+                      : s.status === "ISSUED"
+                        ? "warning"
+                        : "secondary"
+                  }
+                >
+                  {SETTLEMENT_STATUS_LABELS[s.status]}
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--muted-foreground)] sm:hidden">
+                {s.periodMonth}/{s.periodYear}
+              </p>
+            </td>
+            <td className="px-4 py-3">{s.owner.name}</td>
+            <td className="hidden px-4 py-3 sm:table-cell">
               {s.periodMonth}/{s.periodYear}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 md:table-cell">
               {formatMoney(s.grossRent.toString(), s.currency)}
             </td>
             <td className="px-4 py-3 font-semibold">
               {formatMoney(s.netPayout.toString(), s.currency)}
             </td>
-            <td className="px-4 py-3">
+            <td className="hidden px-4 py-3 sm:table-cell">
               <Badge
                 variant={
                   s.status === "PAID"

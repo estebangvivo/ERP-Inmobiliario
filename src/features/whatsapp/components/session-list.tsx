@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useDeferredValue, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
   assignWhatsAppAgentAction,
@@ -21,6 +22,34 @@ import { WHATSAPP_AGENT_AREAS } from "@/features/whatsapp/lib/areas";
 import { formatDateTimeAR } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 import type { WhatsAppAgentArea } from "@prisma/client";
+
+function normalizeSearch(value: string): string {
+  return value
+    .trim()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+}
+
+function matchesSessionQuery(s: SessionListItem, query: string): boolean {
+  if (!query) return true;
+  const haystack = normalizeSearch(
+    [
+      s.waContactName ?? "",
+      s.waContactPhone,
+      s.lastMessagePreview ?? "",
+      s.assignedAgentName ?? "",
+      s.requestedArea ? WHATSAPP_AGENT_AREA_LABELS[s.requestedArea] : "",
+      s.botPayload?.areaNote ?? "",
+      s.botPayload?.zone ?? "",
+    ].join(" "),
+  );
+  const digitsQuery = query.replace(/\D/g, "");
+  if (digitsQuery.length >= 3 && s.waContactPhone.includes(digitsQuery)) {
+    return true;
+  }
+  return query.split(/\s+/).filter(Boolean).every((token) => haystack.includes(token));
+}
 
 function statusVariant(
   status: SessionListItem["status"],
@@ -66,16 +95,19 @@ export function SessionList({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [areaFilter, setAreaFilter] = useState<string>("");
 
   const filtered = useMemo(() => {
+    const normalized = normalizeSearch(deferredQuery);
     return sessions.filter((s) => {
       if (statusFilter && s.status !== statusFilter) return false;
       if (areaFilter && s.requestedArea !== areaFilter) return false;
-      return true;
+      return matchesSessionQuery(s, normalized);
     });
-  }, [sessions, statusFilter, areaFilter]);
+  }, [sessions, statusFilter, areaFilter, deferredQuery]);
 
   function select(id: string) {
     router.push(`/whatsapp?session=${id}`);
@@ -113,35 +145,46 @@ export function SessionList({
 
   return (
     <div>
-      <div className="flex flex-wrap gap-2 border-b border-[var(--border)] px-3 py-2">
-        <Select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-8 w-auto min-w-[120px] text-xs"
-        >
-          <option value="">Todos los estados</option>
-          <option value="WAITING_AGENT">Esperando agente</option>
-          <option value="AGENT_HANDLED">Con agente</option>
-          <option value="BOT_ACTIVE">Bot activo</option>
-          <option value="CLOSED">Cerrado</option>
-        </Select>
-        <Select
-          value={areaFilter}
-          onChange={(e) => setAreaFilter(e.target.value)}
-          className="h-8 w-auto min-w-[120px] text-xs"
-        >
-          <option value="">Todas las áreas</option>
-          {WHATSAPP_AGENT_AREAS.map((area) => (
-            <option key={area} value={area}>
-              {WHATSAPP_AGENT_AREA_LABELS[area]}
-            </option>
-          ))}
-        </Select>
+      <div className="space-y-2 border-b border-[var(--border)] px-3 py-2">
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar por nombre, teléfono o mensaje…"
+          className="h-9 text-sm"
+          aria-label="Buscar conversación"
+        />
+        <div className="flex flex-wrap gap-2">
+          <Select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="h-8 w-auto min-w-[120px] text-xs"
+          >
+            <option value="">Todos los estados</option>
+            <option value="WAITING_AGENT">Esperando agente</option>
+            <option value="AGENT_HANDLED">Con agente</option>
+            <option value="BOT_ACTIVE">Bot activo</option>
+            <option value="CLOSED">Cerrado</option>
+          </Select>
+          <Select
+            value={areaFilter}
+            onChange={(e) => setAreaFilter(e.target.value)}
+            className="h-8 w-auto min-w-[120px] text-xs"
+          >
+            <option value="">Todas las áreas</option>
+            {WHATSAPP_AGENT_AREAS.map((area) => (
+              <option key={area} value={area}>
+                {WHATSAPP_AGENT_AREA_LABELS[area]}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
 
       {filtered.length === 0 ? (
         <p className="p-4 text-sm text-[var(--muted-foreground)]">
-          No hay conversaciones con esos filtros.
+          {query.trim()
+            ? "No hay conversaciones que coincidan con la búsqueda."
+            : "No hay conversaciones con esos filtros."}
         </p>
       ) : (
         <ul className="divide-y divide-[var(--border)]">

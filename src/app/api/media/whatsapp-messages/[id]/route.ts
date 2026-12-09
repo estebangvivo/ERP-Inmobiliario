@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getOrganizationSession } from "@/lib/auth";
 import { hasModule } from "@/features/auth/lib/modules";
 import { isStaffRole } from "@/lib/session";
+import { recoverWhatsAppMessageMedia } from "@/features/whatsapp/services/media-recovery-service";
 
 type Params = Promise<{ id: string }>;
 
@@ -32,7 +33,7 @@ export async function GET(
     return new NextResponse("Sin permiso", { status: 403 });
   }
 
-  const message = await prisma.whatsAppMessage.findFirst({
+  let message = await prisma.whatsAppMessage.findFirst({
     where: {
       id,
       organizationId: session.organizationId,
@@ -44,6 +45,37 @@ export async function GET(
       messageType: true,
     },
   });
+
+  if (!message) {
+    return new NextResponse("No encontrado", { status: 404 });
+  }
+
+  if (!message.mediaData || message.mediaData.length === 0) {
+    const recovered = await recoverWhatsAppMessageMedia({
+      messageId: id,
+      organizationId: session.organizationId,
+    });
+    if (!recovered.recovered) {
+      return new NextResponse(
+        recovered.reason === "missing_media_id"
+          ? "Este mensaje no tiene ID de media para recuperar"
+          : "Archivo no disponible en Meta o ya expiró",
+        { status: 404 },
+      );
+    }
+    message = await prisma.whatsAppMessage.findFirst({
+      where: {
+        id,
+        organizationId: session.organizationId,
+      },
+      select: {
+        mediaData: true,
+        mediaMimeType: true,
+        mediaFileName: true,
+        messageType: true,
+      },
+    });
+  }
 
   if (!message?.mediaData || message.mediaData.length === 0) {
     return new NextResponse("Archivo no disponible", { status: 404 });

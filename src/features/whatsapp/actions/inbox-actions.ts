@@ -20,6 +20,7 @@ import { getOrganizationWhatsAppConfig } from "@/features/whatsapp/lib/config";
 import { startBotConversation } from "@/features/whatsapp/lib/bot-flow";
 import { parseBotPayload } from "@/features/whatsapp/lib/lead-sync";
 import { listWhatsAppEligibleAgents } from "@/features/whatsapp/services/agent-eligibility";
+import { recoverMissingMediaForSession } from "@/features/whatsapp/services/media-recovery-service";
 import { requireModule, requireStaff } from "@/lib/session";
 import type { ActionResult } from "@/server/actions/users";
 
@@ -47,6 +48,16 @@ export async function getWhatsAppThreadAction(sessionId: string) {
   await requireStaff();
   const chat = await getSessionForOrg(sessionId, session.organizationId);
   if (!chat) return null;
+  // Recupera fotos/audios/videos recientes que llegaron antes de persistir media.
+  try {
+    await recoverMissingMediaForSession({
+      sessionId,
+      organizationId: session.organizationId,
+      limit: 40,
+    });
+  } catch (err) {
+    console.warn("whatsapp media recovery batch failed", sessionId, err);
+  }
   const messages = await listSessionMessages(sessionId, session.organizationId);
   return {
     session: {

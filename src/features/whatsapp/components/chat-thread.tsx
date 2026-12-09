@@ -52,7 +52,18 @@ function MessageMedia({
     return null;
   }
 
-  const mime = message.mediaMimeType ?? "";
+  const mime =
+    message.mediaMimeType ??
+    (message.messageType === "image"
+      ? "image/jpeg"
+      : message.messageType === "video"
+        ? "video/mp4"
+        : message.messageType === "audio"
+          ? "audio/ogg"
+          : message.messageType === "sticker"
+            ? "image/webp"
+            : "");
+  const stored = Boolean(message.mediaSizeBytes && message.mediaSizeBytes > 0);
   const downloadUrl = `${message.mediaUrl}?download=1`;
   const sizeLabel = formatBytes(message.mediaSizeBytes);
   const linkClass = outbound
@@ -61,7 +72,7 @@ function MessageMedia({
 
   return (
     <div className="mb-2 space-y-2">
-      {mime.startsWith("image/") ? (
+      {stored && mime.startsWith("image/") ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={message.mediaUrl}
@@ -69,7 +80,7 @@ function MessageMedia({
           className="max-h-72 w-full rounded-md object-contain bg-black/5"
         />
       ) : null}
-      {mime.startsWith("video/") ? (
+      {stored && mime.startsWith("video/") ? (
         <video
           src={message.mediaUrl}
           controls
@@ -77,15 +88,18 @@ function MessageMedia({
           className="max-h-72 w-full rounded-md bg-black/80"
         />
       ) : null}
-      {mime.startsWith("audio/") ? (
+      {stored && mime.startsWith("audio/") ? (
         <audio src={message.mediaUrl} controls preload="metadata" className="w-full" />
       ) : null}
-      {!mime.startsWith("image/") &&
-      !mime.startsWith("video/") &&
-      !mime.startsWith("audio/") ? (
+      {!stored ||
+      (!mime.startsWith("image/") &&
+        !mime.startsWith("video/") &&
+        !mime.startsWith("audio/")) ? (
         <p className="text-xs opacity-80">
-          {message.mediaFileName ?? "Documento adjunto"}
+          {message.mediaFileName ??
+            (stored ? "Documento adjunto" : "Archivo de WhatsApp")}
           {sizeLabel ? ` · ${sizeLabel}` : ""}
+          {!stored ? " · se intentará recuperar al descargar" : ""}
         </p>
       ) : null}
       <a
@@ -97,7 +111,7 @@ function MessageMedia({
         )}
       >
         <Download className="h-3.5 w-3.5" />
-        Descargar
+        {stored ? "Descargar" : "Recuperar y descargar"}
         {message.mediaFileName ? ` (${message.mediaFileName})` : ""}
       </a>
     </div>

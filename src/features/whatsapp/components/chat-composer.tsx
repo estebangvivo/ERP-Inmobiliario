@@ -9,10 +9,11 @@ import {
   type ClipboardEvent,
   type FormEvent,
 } from "react";
-import { Paperclip, X } from "lucide-react";
+import { Paperclip, Smile, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { EmojiPickerPanel } from "@/features/whatsapp/components/emoji-picker";
 import {
   ATTACHMENT_ACCEPT,
   validateAttachmentFile,
@@ -81,7 +82,13 @@ export function ChatComposer({
   const inputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const selectionRef = useRef<{ start: number; end: number }>({
+    start: defaultBody.length,
+    end: defaultBody.length,
+  });
   const [files, setFiles] = useState<PendingFile[]>([]);
+  const [body, setBody] = useState(defaultBody);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -129,6 +136,31 @@ export function ChatComposer({
     });
   }
 
+  function rememberSelection() {
+    const el = textRef.current;
+    if (!el) return;
+    selectionRef.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  }
+
+  function insertEmoji(emoji: string) {
+    const el = textRef.current;
+    const start = el?.selectionStart ?? selectionRef.current.start;
+    const end = el?.selectionEnd ?? selectionRef.current.end;
+    const next = `${body.slice(0, start)}${emoji}${body.slice(end)}`;
+    setBody(next);
+    const caret = start + emoji.length;
+    selectionRef.current = { start: caret, end: caret };
+    requestAnimationFrame(() => {
+      const field = textRef.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(caret, caret);
+    });
+  }
+
   function handlePaste(
     event: ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) {
@@ -147,18 +179,21 @@ export function ChatComposer({
     for (const key of Object.keys(hiddenFields ?? {})) {
       formData.set(key, hiddenFields![key]!);
     }
+    formData.set("body", body);
     formData.delete("files");
     for (const item of files) {
       formData.append("files", item.file, item.file.name);
     }
-    const body = String(formData.get("body") ?? "").trim();
-    if (!body && files.length === 0) {
+    if (!body.trim() && files.length === 0) {
       setError("Escribí un mensaje o adjuntá un archivo.");
       return;
     }
     setError(null);
+    setEmojiOpen(false);
     await onSubmit(formData);
     form.reset();
+    setBody("");
+    selectionRef.current = { start: 0, end: 0 };
     setFiles((prev) => {
       for (const f of prev) {
         if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
@@ -221,7 +256,7 @@ export function ChatComposer({
 
       <div
         className={cn(
-          "flex gap-2 pb-[env(safe-area-inset-bottom)]",
+          "relative flex gap-2 pb-[env(safe-area-inset-bottom)]",
           multiline ? "items-start" : "items-end",
         )}
       >
@@ -238,23 +273,52 @@ export function ChatComposer({
             e.target.value = "";
           }}
         />
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="shrink-0"
-          disabled={disabled || pending}
-          title="Adjuntar archivo"
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <Paperclip className="h-4 w-4" />
-        </Button>
+        <div className="relative shrink-0">
+          <div className="flex gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0"
+              disabled={disabled || pending}
+              title="Adjuntar archivo"
+              onClick={() => {
+                setEmojiOpen(false);
+                fileInputRef.current?.click();
+              }}
+            >
+              <Paperclip className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0"
+              disabled={disabled || pending}
+              title="Emojis"
+              aria-expanded={emojiOpen}
+              aria-haspopup="dialog"
+              onClick={() => setEmojiOpen((open) => !open)}
+            >
+              <Smile className="h-4 w-4" />
+            </Button>
+          </div>
+          <EmojiPickerPanel
+            open={emojiOpen}
+            onClose={() => setEmojiOpen(false)}
+            onPick={insertEmoji}
+          />
+        </div>
         {multiline ? (
           <Textarea
             ref={textRef as React.RefObject<HTMLTextAreaElement>}
             name="body"
             rows={5}
-            defaultValue={defaultBody}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onSelect={rememberSelection}
+            onKeyUp={rememberSelection}
+            onClick={rememberSelection}
             placeholder={
               disabled
                 ? placeholder
@@ -269,7 +333,11 @@ export function ChatComposer({
           <Input
             ref={textRef as React.RefObject<HTMLInputElement>}
             name="body"
-            defaultValue={defaultBody}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onSelect={rememberSelection}
+            onKeyUp={rememberSelection}
+            onClick={rememberSelection}
             placeholder={
               disabled
                 ? placeholder

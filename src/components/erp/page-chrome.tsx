@@ -31,12 +31,19 @@ export function PageHeader({
   );
 }
 
+export type DataTableHeader =
+  | string
+  | {
+      label: string;
+      className?: string;
+    };
+
 export function DataTable({
   headers,
   children,
   empty,
 }: {
-  headers: string[];
+  headers: DataTableHeader[];
   children: React.ReactNode;
   empty?: boolean;
 }) {
@@ -54,11 +61,18 @@ export function DataTable({
         <table className="min-w-full text-sm">
           <thead className="bg-[var(--muted)]/60 text-left text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
             <tr>
-              {headers.map((h) => (
-                <th key={h} className="px-4 py-3 font-medium">
-                  {h}
-                </th>
-              ))}
+              {headers.map((h) => {
+                const label = typeof h === "string" ? h : h.label;
+                const className = typeof h === "string" ? undefined : h.className;
+                return (
+                  <th
+                    key={label || "actions"}
+                    className={cn("px-4 py-3 font-medium", className)}
+                  >
+                    {label}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]">{children}</tbody>

@@ -170,27 +170,55 @@ export default async function PropiedadesPage({
       </FilterBar>
 
       <DataTable
-        headers={["Propiedad", "Tipo", "Operación", "Precio", "Estado", "Portal", "Propietario", ""]}
+        headers={[
+          "Propiedad",
+          { label: "Estado", className: "hidden sm:table-cell" },
+          "Tipo",
+          "Operación",
+          "Precio",
+          "Portal",
+          "Propietario",
+          "",
+        ]}
         empty={total === 0}
       >
         {properties.map((property) => (
           <tr key={property.id} className="hover:bg-[var(--muted)]/40">
             <td className="px-4 py-3">
-              <p className="font-medium">{property.title}</p>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                {property.address}, {property.city}
-                {property.unit ? ` · ${property.unit.complex.name} ${property.unit.code}` : ""}
-              </p>
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium">{property.title}</p>
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    {property.address}, {property.city}
+                    {property.unit
+                      ? ` · ${property.unit.complex.name} ${property.unit.code}`
+                      : ""}
+                  </p>
+                </div>
+                {/* Visible en celular sin scrollear la tabla horizontalmente. */}
+                <Badge
+                  className="shrink-0 sm:hidden"
+                  variant={
+                    property.status === "AVAILABLE" ? "success" : "secondary"
+                  }
+                >
+                  {STATUS_LABELS[property.status]}
+                </Badge>
+              </div>
+            </td>
+            <td className="hidden px-4 py-3 sm:table-cell">
+              <Badge
+                variant={
+                  property.status === "AVAILABLE" ? "success" : "secondary"
+                }
+              >
+                {STATUS_LABELS[property.status]}
+              </Badge>
             </td>
             <td className="px-4 py-3">{PROPERTY_TYPE_LABELS[property.propertyType]}</td>
             <td className="px-4 py-3">{OPERATION_LABELS[property.operationType]}</td>
             <td className="px-4 py-3 font-medium">
               {formatPropertyPrices(property)}
-            </td>
-            <td className="px-4 py-3">
-              <Badge variant={property.status === "AVAILABLE" ? "success" : "secondary"}>
-                {STATUS_LABELS[property.status]}
-              </Badge>
             </td>
             <td className="px-4 py-3">
               {staff ? (

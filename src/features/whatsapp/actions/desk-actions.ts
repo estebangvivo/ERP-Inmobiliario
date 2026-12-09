@@ -100,27 +100,69 @@ const createSchema = z.object({
   participantUserIds: z.array(z.string().min(1)).min(1),
   title: z.string().max(120).optional(),
   relatedWhatsAppSessionId: z.string().optional(),
-  initialMessage: z.string().min(1).max(4000),
+  initialMessage: z.string().max(4000).optional().default(""),
 });
 
 export async function createDeskThreadAction(
-  input: z.infer<typeof createSchema>,
+  input:
+    | z.infer<typeof createSchema>
+    | FormData,
 ): Promise<DeskActionResult> {
   try {
     const session = await requireModule("whatsapp");
     await requireStaff();
-    const parsed = createSchema.safeParse(input);
-    if (!parsed.success) {
-      return { ok: false, error: "Datos inválidos." };
+
+    let payload: z.infer<typeof createSchema>;
+    let attachments: Awaited<
+      ReturnType<
+        typeof import("@/features/whatsapp/lib/attachment-formdata").parseAttachmentsFromFormData
+      >
+    >["attachments"] = [];
+
+    if (input instanceof FormData) {
+      const participantUserIds = input
+        .getAll("participantUserIds")
+        .map(String)
+        .filter(Boolean);
+      const parsed = createSchema.safeParse({
+        participantUserIds,
+        title: String(input.get("title") ?? "") || undefined,
+        relatedWhatsAppSessionId:
+          String(input.get("relatedWhatsAppSessionId") ?? "") || undefined,
+        initialMessage: String(input.get("body") ?? input.get("initialMessage") ?? ""),
+      });
+      if (!parsed.success) {
+        return { ok: false, error: "Datos inválidos." };
+      }
+      payload = parsed.data;
+      const { parseAttachmentsFromFormData } = await import(
+        "@/features/whatsapp/lib/attachment-formdata"
+      );
+      const parsedFiles = await parseAttachmentsFromFormData(input);
+      if (parsedFiles.error) {
+        return { ok: false, error: parsedFiles.error };
+      }
+      attachments = parsedFiles.attachments;
+    } else {
+      const parsed = createSchema.safeParse(input);
+      if (!parsed.success) {
+        return { ok: false, error: "Datos inválidos." };
+      }
+      payload = parsed.data;
+    }
+
+    if (!payload.initialMessage.trim() && attachments.length === 0) {
+      return { ok: false, error: "Escribí un mensaje o adjuntá un archivo." };
     }
 
     const thread = await createDeskThread({
       organizationId: session.organizationId,
       createdById: session.user.id,
-      participantUserIds: parsed.data.participantUserIds,
-      title: parsed.data.title,
-      relatedWhatsAppSessionId: parsed.data.relatedWhatsAppSessionId,
-      initialMessage: parsed.data.initialMessage,
+      participantUserIds: payload.participantUserIds,
+      title: payload.title,
+      relatedWhatsAppSessionId: payload.relatedWhatsAppSessionId,
+      initialMessage: payload.initialMessage,
+      attachments,
     });
 
     revalidatePath("/whatsapp/equipo");
@@ -129,6 +171,12 @@ export async function createDeskThreadAction(
     const msg = err instanceof Error ? err.message : "";
     if (msg === "NEED_PARTICIPANTS") {
       return { ok: false, error: "Elegí al menos un compañero." };
+    }
+    if (msg === "EMPTY_MESSAGE") {
+      return { ok: false, error: "Escribí un mensaje o adjuntá un archivo." };
+    }
+    if (msg.includes("supera el límite") || msg.includes("no permitido")) {
+      return { ok: false, error: msg };
     }
     return { ok: false, error: "No se pudo crear el hilo." };
   }

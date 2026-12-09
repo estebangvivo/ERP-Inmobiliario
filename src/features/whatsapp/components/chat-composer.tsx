@@ -12,6 +12,7 @@ import {
 import { Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   ATTACHMENT_ACCEPT,
   validateAttachmentFile,
@@ -24,6 +25,38 @@ type PendingFile = {
   previewUrl?: string;
 };
 
+function filesFromClipboard(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const pasted: File[] = [];
+  const seen = new Set<string>();
+
+  const pushFile = (file: File) => {
+    const key = `${file.name}-${file.size}-${file.type}-${file.lastModified}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const name =
+      file.name && file.name !== "image.png"
+        ? file.name
+        : `captura-${Date.now()}.png`;
+    pasted.push(
+      new File([file], name, {
+        type: file.type || "image/png",
+        lastModified: Date.now(),
+      }),
+    );
+  };
+
+  if (data.files?.length) {
+    for (const file of Array.from(data.files)) pushFile(file);
+  }
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) pushFile(file);
+  }
+  return pasted;
+}
+
 export function ChatComposer({
   hiddenFields,
   placeholder,
@@ -31,6 +64,9 @@ export function ChatComposer({
   pending,
   onSubmit,
   className,
+  multiline = false,
+  defaultBody = "",
+  submitLabel = "Enviar",
 }: {
   hiddenFields?: Record<string, string>;
   placeholder: string;
@@ -38,10 +74,13 @@ export function ChatComposer({
   pending?: boolean;
   onSubmit: (formData: FormData) => void | Promise<void>;
   className?: string;
+  multiline?: boolean;
+  defaultBody?: string;
+  submitLabel?: string;
 }) {
   const inputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const textRef = useRef<HTMLInputElement | null>(null);
+  const textRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,26 +129,10 @@ export function ChatComposer({
     });
   }
 
-  function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
-    const items = event.clipboardData?.items;
-    if (!items) return;
-    const pasted: File[] = [];
-    for (const item of Array.from(items)) {
-      if (item.kind === "file") {
-        const file = item.getAsFile();
-        if (!file) continue;
-        const name =
-          file.name && file.name !== "image.png"
-            ? file.name
-            : `captura-${Date.now()}.png`;
-        pasted.push(
-          new File([file], name, {
-            type: file.type || "image/png",
-            lastModified: Date.now(),
-          }),
-        );
-      }
-    }
+  function handlePaste(
+    event: ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) {
+    const pasted = filesFromClipboard(event.clipboardData);
     if (pasted.length > 0) {
       event.preventDefault();
       addFiles(pasted);
@@ -196,7 +219,12 @@ export function ChatComposer({
         <p className="mb-2 text-xs text-[var(--destructive)]">{error}</p>
       ) : null}
 
-      <div className="flex items-end gap-2 pb-[env(safe-area-inset-bottom)]">
+      <div
+        className={cn(
+          "flex gap-2 pb-[env(safe-area-inset-bottom)]",
+          multiline ? "items-start" : "items-end",
+        )}
+      >
         <input
           ref={fileInputRef}
           id={inputId}
@@ -221,21 +249,40 @@ export function ChatComposer({
         >
           <Paperclip className="h-4 w-4" />
         </Button>
-        <Input
-          ref={textRef}
-          name="body"
-          placeholder={
-            disabled
-              ? placeholder
-              : `${placeholder} (podés pegar una captura)`
-          }
-          disabled={disabled || pending}
-          required={files.length === 0}
-          className="min-w-0 flex-1"
-          onPaste={handlePaste}
-        />
+        {multiline ? (
+          <Textarea
+            ref={textRef as React.RefObject<HTMLTextAreaElement>}
+            name="body"
+            rows={5}
+            defaultValue={defaultBody}
+            placeholder={
+              disabled
+                ? placeholder
+                : `${placeholder} (podés pegar una captura o Ctrl+V)`
+            }
+            disabled={disabled || pending}
+            required={files.length === 0}
+            className="min-w-0 flex-1"
+            onPaste={handlePaste}
+          />
+        ) : (
+          <Input
+            ref={textRef as React.RefObject<HTMLInputElement>}
+            name="body"
+            defaultValue={defaultBody}
+            placeholder={
+              disabled
+                ? placeholder
+                : `${placeholder} (podés pegar una captura)`
+            }
+            disabled={disabled || pending}
+            required={files.length === 0}
+            className="min-w-0 flex-1"
+            onPaste={handlePaste}
+          />
+        )}
         <Button type="submit" className="shrink-0" disabled={disabled || pending}>
-          {pending ? "…" : "Enviar"}
+          {pending ? "…" : submitLabel}
         </Button>
       </div>
     </form>

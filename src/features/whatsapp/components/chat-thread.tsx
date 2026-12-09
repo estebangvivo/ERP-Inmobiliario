@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
+import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -19,6 +20,89 @@ import { formatDateTimeAR } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 import type { WhatsAppAgentArea } from "@prisma/client";
 import Link from "next/link";
+
+function formatBytes(bytes: number | null | undefined): string | null {
+  if (!bytes || bytes <= 0) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function MessageMedia({
+  message,
+  outbound,
+}: {
+  message: MessageListItem;
+  outbound: boolean;
+}) {
+  if (!message.hasMedia || !message.mediaUrl) {
+    if (
+      message.messageType === "image" ||
+      message.messageType === "video" ||
+      message.messageType === "audio" ||
+      message.messageType === "document" ||
+      message.messageType === "sticker"
+    ) {
+      return (
+        <p className="mb-1 text-xs opacity-80">
+          Archivo recibido, pero no se pudo guardar para descarga.
+        </p>
+      );
+    }
+    return null;
+  }
+
+  const mime = message.mediaMimeType ?? "";
+  const downloadUrl = `${message.mediaUrl}?download=1`;
+  const sizeLabel = formatBytes(message.mediaSizeBytes);
+  const linkClass = outbound
+    ? "text-[var(--primary-foreground)] underline underline-offset-2"
+    : "text-[var(--primary)] underline underline-offset-2";
+
+  return (
+    <div className="mb-2 space-y-2">
+      {mime.startsWith("image/") ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={message.mediaUrl}
+          alt={message.mediaFileName ?? "Imagen de WhatsApp"}
+          className="max-h-72 w-full rounded-md object-contain bg-black/5"
+        />
+      ) : null}
+      {mime.startsWith("video/") ? (
+        <video
+          src={message.mediaUrl}
+          controls
+          preload="metadata"
+          className="max-h-72 w-full rounded-md bg-black/80"
+        />
+      ) : null}
+      {mime.startsWith("audio/") ? (
+        <audio src={message.mediaUrl} controls preload="metadata" className="w-full" />
+      ) : null}
+      {!mime.startsWith("image/") &&
+      !mime.startsWith("video/") &&
+      !mime.startsWith("audio/") ? (
+        <p className="text-xs opacity-80">
+          {message.mediaFileName ?? "Documento adjunto"}
+          {sizeLabel ? ` · ${sizeLabel}` : ""}
+        </p>
+      ) : null}
+      <a
+        href={downloadUrl}
+        download={message.mediaFileName ?? undefined}
+        className={cn(
+          "inline-flex items-center gap-1 text-xs font-medium",
+          linkClass,
+        )}
+      >
+        <Download className="h-3.5 w-3.5" />
+        Descargar
+        {message.mediaFileName ? ` (${message.mediaFileName})` : ""}
+      </a>
+    </div>
+  );
+}
 
 type ThreadSession = {
   id: string;
@@ -210,6 +294,7 @@ export function ChatThread({
                     : "bg-[var(--muted)]",
                 )}
               >
+                <MessageMedia message={m} outbound={outbound} />
                 <p className="whitespace-pre-wrap">{m.body}</p>
                 <p
                   className={cn(

@@ -1813,6 +1813,13 @@ model WhatsAppMessage {
   messageType    String                    @default("text")
   rawPayload     Json?
   sentByUserId   String?
+  /// ID de media en Meta (Cloud API). Sirve para reintentar descarga.
+  mediaMetaId    String?
+  mediaMimeType  String?
+  mediaFileName  String?
+  mediaSizeBytes Int?
+  /// Bytes en DB: en Railway /uploads es efímero.
+  mediaData      Bytes?
   createdAt      DateTime                  @default(now())
 
   session    WhatsAppChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

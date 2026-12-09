@@ -187,3 +187,85 @@ export async function markWhatsAppMessageRead(
     console.warn("markWhatsAppMessageRead", waMessageId, err);
   });
 }
+
+export type DownloadedWhatsAppMedia = {
+  buffer: Buffer;
+  mimeType: string;
+  fileSize: number;
+};
+
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024; // 20MB (tope práctico WhatsApp + Postgres)
+
+/**
+ * Baja un archivo de media de la Cloud API (GET /{media-id} → URL temporal → binario).
+ * La URL de Meta expira en ~5 minutos; hay que descargar al recibir el webhook.
+ */
+export async function downloadWhatsAppMedia(
+  credentials: WhatsAppCredentials,
+  mediaId: string,
+): Promise<DownloadedWhatsAppMedia> {
+  const metaUrl = new URL(
+    graphUrl(credentials, mediaId.replace(/^\/+/, "")),
+  );
+  metaUrl.searchParams.set("phone_number_id", credentials.phoneNumberId);
+
+  const metaRes = await fetch(metaUrl, {
+    headers: { Authorization: `Bearer ${credentials.accessToken}` },
+    cache: "no-store",
+  });
+  const metaJson = (await metaRes.json().catch(() => ({}))) as {
+    url?: string;
+    mime_type?: string;
+    file_size?: number | string;
+    error?: { message?: string };
+  };
+
+  if (!metaRes.ok || !metaJson.url) {
+    throw new WhatsAppApiError(
+      metaJson.error?.message ?? `No se pudo obtener URL de media ${mediaId}`,
+      metaRes.status,
+      metaJson,
+    );
+  }
+
+  const declaredSize = Number(metaJson.file_size ?? 0);
+  if (declaredSize > MAX_MEDIA_BYTES) {
+    throw new WhatsAppApiError(
+      `Media supera el límite de ${MAX_MEDIA_BYTES} bytes`,
+      413,
+      metaJson,
+    );
+  }
+
+  const fileRes = await fetch(metaJson.url, {
+    headers: { Authorization: `Bearer ${credentials.accessToken}` },
+    cache: "no-store",
+    redirect: "follow",
+  });
+
+  if (!fileRes.ok) {
+    throw new WhatsAppApiError(
+      `Error al descargar media (${fileRes.status})`,
+      fileRes.status,
+    );
+  }
+
+  const arrayBuffer = await fileRes.arrayBuffer();
+  if (arrayBuffer.byteLength > MAX_MEDIA_BYTES) {
+    throw new WhatsAppApiError(
+      `Media descargada supera el límite de ${MAX_MEDIA_BYTES} bytes`,
+      413,
+    );
+  }
+
+  const mimeType =
+    metaJson.mime_type?.trim() ||
+    fileRes.headers.get("content-type")?.split(";")[0]?.trim() ||
+    "application/octet-stream";
+
+  return {
+    buffer: Buffer.from(arrayBuffer),
+    mimeType,
+    fileSize: arrayBuffer.byteLength,
+  };
+}

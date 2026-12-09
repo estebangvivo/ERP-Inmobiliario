@@ -39,6 +39,7 @@ import {
   matchOrgAreaFromText,
   type OrgAreaMatch,
 } from "@/features/whatsapp/services/org-area-service";
+import { classifyInboundMediaForHandoff } from "@/features/whatsapp/lib/media-routing";
 import {
   lookupWhatsAppContact,
   type WhatsAppContactProfile,
@@ -1199,6 +1200,61 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
     session,
     credentials,
     "Escribí *menu* para ver las opciones disponibles.",
+  );
+}
+
+/**
+ * Cuando el cliente manda foto/audio/doc con el bot activo: no dejar el chat
+ * colgado. Clasifica (comprobante → Caja, etc.) y deriva a un humano.
+ */
+export async function handOffInboundMediaFromBot(input: {
+  session: WhatsAppChatSession;
+  credentials: WhatsAppCredentials;
+  messageType: string;
+  caption?: string | null;
+  fileName?: string | null;
+}): Promise<void> {
+  const { session, credentials } = input;
+  const hint = classifyInboundMediaForHandoff({
+    messageType: input.messageType,
+    caption: input.caption,
+    fileName: input.fileName,
+  });
+  const payload = parseBotPayload(session.botPayload);
+
+  let match =
+    (await matchOrgAreaFromText(session.organizationId, hint.matchText)) ??
+    null;
+
+  if (hint.preferCash) {
+    const cash =
+      (await matchOrgAreaFromText(
+        session.organizationId,
+        "caja pagos cobros transferencia comprobante",
+      )) ?? null;
+    if (cash) match = cash;
+  }
+
+  if (match) {
+    await completeOrgAreaHandoff(
+      session,
+      credentials,
+      payload,
+      match,
+      hint.areaNote,
+    );
+    return;
+  }
+
+  await requestHumanHandoff(
+    session,
+    credentials,
+    {
+      ...payload,
+      areaNote: hint.areaNote,
+      area: hint.preferCash ? "CASH" : payload.area,
+    },
+    hint.preferCash ? "CASH" : payload.area ?? null,
   );
 }
 

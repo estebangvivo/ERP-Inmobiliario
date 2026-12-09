@@ -7,6 +7,7 @@ import {
   sendWhatsAppText,
 } from "@/features/whatsapp/lib/meta-client";
 import {
+  handOffInboundMediaFromBot,
   processBotMessage,
   startBotConversation,
 } from "@/features/whatsapp/lib/bot-flow";
@@ -238,32 +239,6 @@ async function downloadAndAttachMedia(
   }
 }
 
-async function sendMediaReceivedAck(
-  sessionId: string,
-  organizationId: string,
-  phone: string,
-  credentials: WhatsAppCredentials,
-) {
-  const body =
-    "Recibí tu archivo y ya quedó disponible para el equipo. Si querés, escribí tu consulta en texto o *menu*.";
-  try {
-    const waId = await sendWhatsAppText({
-      credentials,
-      toPhone: phone,
-      body,
-    });
-    await recordOutboundBotMessage({
-      sessionId,
-      organizationId,
-      body,
-      waMessageId: waId,
-      messageType: "text",
-    });
-  } catch (err) {
-    console.warn("whatsapp media ack failed", sessionId, err);
-  }
-}
-
 async function handleInboundMessage(
   inbound: InboundWhatsAppMessage,
   credentials: WhatsAppCredentials,
@@ -306,7 +281,7 @@ async function handleInboundMessage(
   }
 
   try {
-    // Media entrante: queda en la bandeja; el bot no interpreta el archivo como texto.
+    // Media entrante: con bot activo/cerrado no alcanza con un ack — hay que derivar.
     if (isWhatsAppMediaType(inbound.messageType)) {
       if (session.status === "WAITING_AGENT") {
         publishWhatsAppInboxEvent({
@@ -319,6 +294,7 @@ async function handleInboundMessage(
       }
       if (session.status === "BOT_ACTIVE" || session.status === "CLOSED") {
         const caption = inbound.media?.caption?.trim();
+        // Caption con texto de menú (número/área): seguir el flujo normal.
         if (caption && session.status === "BOT_ACTIVE" && session.botStep) {
           await processBotMessage({
             session,
@@ -328,12 +304,23 @@ async function handleInboundMessage(
           });
           return;
         }
-        await sendMediaReceivedAck(
-          session.id,
-          organizationId,
-          session.waContactPhone,
+        if (session.status === "CLOSED") {
+          try {
+            session = await reopenClosedSessionToBot({
+              sessionId: session.id,
+              organizationId,
+            });
+          } catch (reopenErr) {
+            console.error("whatsapp reopen for media failed", session.id, reopenErr);
+          }
+        }
+        await handOffInboundMediaFromBot({
+          session,
           credentials,
-        );
+          messageType: inbound.messageType,
+          caption,
+          fileName: inbound.media?.fileName ?? null,
+        });
         return;
       }
     }

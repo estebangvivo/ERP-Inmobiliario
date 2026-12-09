@@ -38,6 +38,10 @@ type Props = {
   closedDateKeys: string[];
   /** Solo cierres manuales (se pueden quitar desde acá). */
   manualClosedDateKeys: string[];
+  closedDayByKey: Record<
+    string,
+    { createdByName: string | null; createdAt: string }
+  >;
   properties: VisitBookableProperty[];
   scheduleSummary: string;
   canCreate: boolean;
@@ -57,6 +61,7 @@ export function AgendaMonthPanel({
   visitsByDay,
   closedDateKeys,
   manualClosedDateKeys,
+  closedDayByKey,
   properties,
   scheduleSummary,
   canCreate,
@@ -277,7 +282,13 @@ export function AgendaMonthPanel({
               </p>
               <p className="text-xs text-[var(--muted-foreground)]">
                 {selectedIsClosed
-                  ? "Día no laborable — sin horarios de visita"
+                  ? selectedIsManualClosed
+                    ? `No laborable${
+                        closedDayByKey[selectedKey]?.createdByName
+                          ? ` · marcado por ${closedDayByKey[selectedKey]!.createdByName}`
+                          : ""
+                      }`
+                    : "No laborable (feriado) — sin horarios de visita"
                   : selectedVisits.length === 0
                     ? "Sin visitas este día"
                     : `${selectedVisits.length} visita${selectedVisits.length === 1 ? "" : "s"}`}

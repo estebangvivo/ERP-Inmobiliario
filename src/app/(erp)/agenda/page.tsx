@@ -177,7 +177,16 @@ export default async function AgendaPage({
   const closedKeys = [
     ...visitClosedDateKeys(scheduleSettings.schedule, closedYears),
   ];
-  const manualClosedKeys = scheduleSettings.schedule.closedDates;
+  const manualClosedKeys = scheduleSettings.closedDays.map((d) => d.dateKey);
+  const closedDayByKey = Object.fromEntries(
+    scheduleSettings.closedDays.map((d) => [
+      d.dateKey,
+      {
+        createdByName: d.createdByName,
+        createdAt: d.createdAt,
+      },
+    ]),
+  );
 
   return (
     <div className="space-y-6">
@@ -208,10 +217,11 @@ export default async function AgendaPage({
           visitsByDay={visitsByDay}
           closedDateKeys={closedKeys}
           manualClosedDateKeys={manualClosedKeys}
+          closedDayByKey={closedDayByKey}
           properties={properties}
           scheduleSummary={scheduleSettings.summary}
           canCreate={staff}
-          canEditClosedDays={scheduleSettings.canEdit}
+          canEditClosedDays={scheduleSettings.canEditClosedDays}
           prevHref={prevHref}
           nextHref={nextHref}
         />

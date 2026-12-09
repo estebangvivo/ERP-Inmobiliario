@@ -614,6 +614,7 @@ model User {
   billingPayments         BillingPayment[]       @relation("BillingPaymentPayer")
   memberships             OrganizationMember[]
   visitBookingsAssigned   PropertyVisitBooking[] @relation("VisitBookingAssignee")
+  visitClosedDaysCreated  VisitClosedDay[]       @relation("VisitClosedDayCreator")
   saleDealsAssigned       SaleDeal[]             @relation("SaleDealAssignee")
   platformSystemExpenses  PlatformSystemExpense[] @relation("PlatformSystemExpenseCreator")
   featureRequestsCreated  FeatureRequest[]       @relation("FeatureRequestCreator")
@@ -805,6 +806,7 @@ model Organization {
   properties               Property[]
   workOrders               WorkOrder[]
   visitBookings            PropertyVisitBooking[]
+  visitClosedDays          VisitClosedDay[]
   saleDeals                SaleDeal[]
   serviceCosts             ServiceCost[]
   indexRates               IndexRate[]
@@ -1059,6 +1061,23 @@ enum VisitBookingStatus {
   RESERVED
   CANCELLED
   COMPLETED
+}
+
+/// Día no laborable manual (además de feriados inamovibles).
+model VisitClosedDay {
+  id             String       @id @default(cuid())
+  organizationId String
+  /// YYYY-MM-DD (ART)
+  dateKey        String
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation("VisitClosedDayCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, dateKey])
+  @@index([organizationId, dateKey])
+  @@index([createdById])
+  @@map("visit_closed_days")
 }
 
 enum AdjustmentIndex {

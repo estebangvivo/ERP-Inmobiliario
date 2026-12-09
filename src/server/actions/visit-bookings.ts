@@ -7,7 +7,7 @@ import { listInamoviblesForYears, persistEnabledHolidays } from "@/lib/ar-holida
 import { formatDateOnly } from "@/lib/dates";
 import { excludePlatformSuperadminFromUser } from "@/features/auth/lib/platform-admin";
 import { prisma } from "@/lib/prisma";
-import { requireModule } from "@/lib/session";
+import { isStaffRole, requireModule } from "@/lib/session";
 import {
   DEFAULT_VISIT_SCHEDULE,
   effectiveEnabledHolidays,
@@ -32,15 +32,83 @@ const ORG_SCHEDULE_SELECT = {
   slug: true,
 } as const;
 
+export type VisitClosedDayInfo = {
+  dateKey: string;
+  createdByName: string | null;
+  createdAt: string;
+};
+
+async function ensureVisitClosedDaysMigrated(
+  organizationId: string,
+  legacyDates: string[],
+) {
+  if (legacyDates.length === 0) return;
+  const existing = await prisma.visitClosedDay.count({
+    where: { organizationId },
+  });
+  if (existing > 0) return;
+  await prisma.visitClosedDay.createMany({
+    data: legacyDates.map((dateKey) => ({
+      organizationId,
+      dateKey,
+      createdById: null,
+    })),
+    skipDuplicates: true,
+  });
+}
+
+async function listVisitClosedDays(
+  organizationId: string,
+): Promise<VisitClosedDayInfo[]> {
+  const rows = await prisma.visitClosedDay.findMany({
+    where: { organizationId },
+    select: {
+      dateKey: true,
+      createdAt: true,
+      createdBy: { select: { name: true } },
+    },
+    orderBy: { dateKey: "asc" },
+  });
+  return rows.map((r) => ({
+    dateKey: r.dateKey,
+    createdByName: r.createdBy?.name ?? null,
+    createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+async function syncOrgClosedDatesArray(
+  organizationId: string,
+  closedDates: string[],
+) {
+  await prisma.organization.update({
+    where: { id: organizationId },
+    data: { visitClosedDates: closedDates },
+  });
+}
+
 async function loadOrgSchedule(organizationId: string) {
   const org = await prisma.organization.findUnique({
     where: { id: organizationId },
     select: ORG_SCHEDULE_SELECT,
   });
   if (!org) return null;
+
+  await ensureVisitClosedDaysMigrated(organizationId, org.visitClosedDates);
+  const closedDays = await listVisitClosedDays(organizationId);
+  const closedDates = closedDays.map((d) => d.dateKey);
+  if (
+    closedDates.join("|") !== [...org.visitClosedDates].sort().join("|")
+  ) {
+    await syncOrgClosedDatesArray(organizationId, closedDates);
+  }
+
   return {
     org,
-    schedule: scheduleFromOrganization(org),
+    closedDays,
+    schedule: scheduleFromOrganization({
+      ...org,
+      visitClosedDates: closedDates,
+    }),
   };
 }
 
@@ -441,7 +509,11 @@ export type VisitScheduleSettingsPayload = {
   /** MM-DD efectivamente marcados (para checkboxes). */
   enabledHolidayMonthDays: string[];
   summary: string;
+  /** Admin: editar horarios/feriados completos. */
   canEdit: boolean;
+  /** Admin o agente: marcar días no laborables. */
+  canEditClosedDays: boolean;
+  closedDays: VisitClosedDayInfo[];
   holidays: Array<{
     dateKey: string;
     monthDay: string;
@@ -463,6 +535,8 @@ export async function getVisitScheduleSettings(): Promise<VisitScheduleSettingsP
     enabledHolidayMonthDays: effectiveEnabledHolidays(schedule),
     summary: formatScheduleSummary(schedule),
     canEdit: session.organizationRole === "ADMIN",
+    canEditClosedDays: isStaffRole(session.organizationRole),
+    closedDays: loaded?.closedDays ?? [],
     holidays,
   };
 }
@@ -505,16 +579,45 @@ export async function updateVisitScheduleAction(
     enabledHolidays: persistEnabledHolidays(parsed.data.enabledHolidays),
   });
 
-  await prisma.organization.update({
-    where: { id: session.organizationId },
-    data: {
-      visitWeekdays: schedule.weekdays,
-      visitHourStart: schedule.hourStart,
-      visitHourEnd: schedule.hourEnd,
-      visitSlotMinutes: schedule.slotMinutes,
-      visitClosedDates: schedule.closedDates,
-      visitEnabledHolidays: schedule.enabledHolidays,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.organization.update({
+      where: { id: session.organizationId },
+      data: {
+        visitWeekdays: schedule.weekdays,
+        visitHourStart: schedule.hourStart,
+        visitHourEnd: schedule.hourEnd,
+        visitSlotMinutes: schedule.slotMinutes,
+        visitClosedDates: schedule.closedDates,
+        visitEnabledHolidays: schedule.enabledHolidays,
+      },
+    });
+
+    const existing = await tx.visitClosedDay.findMany({
+      where: { organizationId: session.organizationId },
+      select: { dateKey: true },
+    });
+    const existingSet = new Set(existing.map((e) => e.dateKey));
+    const nextSet = new Set(schedule.closedDates);
+    const toDelete = [...existingSet].filter((d) => !nextSet.has(d));
+    const toCreate = [...nextSet].filter((d) => !existingSet.has(d));
+    if (toDelete.length > 0) {
+      await tx.visitClosedDay.deleteMany({
+        where: {
+          organizationId: session.organizationId,
+          dateKey: { in: toDelete },
+        },
+      });
+    }
+    if (toCreate.length > 0) {
+      await tx.visitClosedDay.createMany({
+        data: toCreate.map((dateKey) => ({
+          organizationId: session.organizationId,
+          dateKey,
+          createdById: session.user.id,
+        })),
+        skipDuplicates: true,
+      });
+    }
   });
 
   const org = await prisma.organization.findUnique({
@@ -531,5 +634,77 @@ export async function updateVisitScheduleAction(
   return {
     ok: true,
     message: `Agenda actualizada (${formatScheduleSummary(schedule)}).`,
+  };
+}
+
+const closedDateSchema = z.object({
+  dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  closed: z.boolean(),
+});
+
+/** Marca o quita un día no laborable (admin o agente). Guarda quién lo determinó. */
+export async function toggleVisitClosedDateAction(
+  input: z.infer<typeof closedDateSchema>,
+): Promise<VisitActionResult> {
+  const session = await requireModule("consultas");
+  if (!isStaffRole(session.organizationRole)) {
+    return {
+      ok: false,
+      error: "No tenés permiso para marcar días no laborables.",
+    };
+  }
+
+  const parsed = closedDateSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Fecha inválida." };
+  }
+
+  const loaded = await loadOrgSchedule(session.organizationId);
+  if (!loaded) return { ok: false, error: "Organización no encontrada." };
+
+  if (parsed.data.closed) {
+    await prisma.visitClosedDay.upsert({
+      where: {
+        organizationId_dateKey: {
+          organizationId: session.organizationId,
+          dateKey: parsed.data.dateKey,
+        },
+      },
+      create: {
+        organizationId: session.organizationId,
+        dateKey: parsed.data.dateKey,
+        createdById: session.user.id,
+      },
+      update: {
+        createdById: session.user.id,
+        createdAt: new Date(),
+      },
+    });
+  } else {
+    await prisma.visitClosedDay.deleteMany({
+      where: {
+        organizationId: session.organizationId,
+        dateKey: parsed.data.dateKey,
+      },
+    });
+  }
+
+  const closedDates = (
+    await listVisitClosedDays(session.organizationId)
+  ).map((d) => d.dateKey);
+  await syncOrgClosedDatesArray(session.organizationId, closedDates);
+
+  revalidatePath("/visitas");
+  revalidatePath("/agenda");
+  if (loaded.org.slug) {
+    revalidatePath(publicPropertiesPath(loaded.org.slug));
+    revalidatePath(`${publicPropertiesPath(loaded.org.slug)}/propiedades`);
+  }
+
+  return {
+    ok: true,
+    message: parsed.data.closed
+      ? `${formatDateOnly(parsed.data.dateKey)} marcado como no laborable por ${session.user.name}.`
+      : `${formatDateOnly(parsed.data.dateKey)} vuelve a estar disponible para visitas.`,
   };
 }

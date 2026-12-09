@@ -203,6 +203,32 @@ function closedDateKeys(
   return closed;
 }
 
+/** Fechas no laborables efectivas (cierres manuales + feriados habilitados). */
+export function visitClosedDateKeys(
+  configInput: Partial<VisitScheduleConfig> | null | undefined,
+  years: number[],
+): Set<string> {
+  return closedDateKeys(normalizeVisitSchedule(configInput), years);
+}
+
+export function isVisitDateClosed(
+  dateKey: string,
+  configInput: Partial<VisitScheduleConfig> | null | undefined,
+): boolean {
+  const year = Number(dateKey.slice(0, 4));
+  if (!Number.isFinite(year)) return false;
+  return visitClosedDateKeys(configInput, [year, year + 1]).has(dateKey);
+}
+
+/** Cierre manual (YYYY-MM-DD) vs feriado del catálogo. */
+export function isManualVisitClosedDate(
+  dateKey: string,
+  configInput: Partial<VisitScheduleConfig> | null | undefined,
+): boolean {
+  const config = normalizeVisitSchedule(configInput);
+  return config.closedDates.includes(dateKey);
+}
+
 /** Genera todos los slots teóricos de los próximos N días (sin filtrar ocupados). */
 export function generateVisitSlots(
   from: Date = new Date(),

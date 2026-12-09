@@ -11,6 +11,7 @@ import { hasModule } from "@/features/auth/lib/modules";
 import {
   formatArtDateKey,
   formatArtTimeLabel,
+  visitClosedDateKeys,
 } from "@/lib/visit-slots";
 import { prisma } from "@/lib/prisma";
 import { requireModule, isStaffRole } from "@/lib/session";
@@ -170,11 +171,28 @@ export default async function AgendaPage({
     }
   }
 
+  const closedYears = [
+    ...new Set(cells.map((c) => Number(c.dateKey.slice(0, 4)))),
+  ];
+  const closedKeys = [
+    ...visitClosedDateKeys(scheduleSettings.schedule, closedYears),
+  ];
+  const manualClosedKeys = scheduleSettings.closedDays.map((d) => d.dateKey);
+  const closedDayByKey = Object.fromEntries(
+    scheduleSettings.closedDays.map((d) => [
+      d.dateKey,
+      {
+        createdByName: d.createdByName,
+        createdAt: d.createdAt,
+      },
+    ]),
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Agenda"
-        description="Calendario mensual de visitas. Podés agendar cualquier propiedad activa, esté o no en el portal."
+        description="Calendario mensual de visitas. Podés marcar días no laborables para que no se ofrezcan horarios."
         actions={
           <div className="flex flex-wrap gap-2 text-sm">
             <Link href="/visitas" className="text-[var(--primary)] underline">
@@ -197,9 +215,13 @@ export default async function AgendaPage({
           todayKey={todayKey}
           cells={cells}
           visitsByDay={visitsByDay}
+          closedDateKeys={closedKeys}
+          manualClosedDateKeys={manualClosedKeys}
+          closedDayByKey={closedDayByKey}
           properties={properties}
           scheduleSummary={scheduleSettings.summary}
           canCreate={staff}
+          canEditClosedDays={scheduleSettings.canEditClosedDays}
           prevHref={prevHref}
           nextHref={nextHref}
         />

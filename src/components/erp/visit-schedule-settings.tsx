@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AR_INAMOVIBLES } from "@/lib/ar-holidays";
 import {
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { formatDateOnly } from "@/lib/dates";
 import {
+  toggleVisitClosedDateAction,
   updateVisitScheduleAction,
   type VisitScheduleSettingsPayload,
 } from "@/server/actions/visit-bookings";
@@ -54,10 +55,22 @@ export function VisitScheduleSettings({
     initial.schedule.slotMinutes,
   );
   const [closedDates, setClosedDates] = useState(initial.schedule.closedDates);
+  const [closedDays, setClosedDays] = useState(initial.closedDays);
   const [enabledHolidays, setEnabledHolidays] = useState(
     initial.enabledHolidayMonthDays,
   );
   const [extraDate, setExtraDate] = useState("");
+
+  useEffect(() => {
+    setClosedDates(initial.schedule.closedDates);
+    setClosedDays(initial.closedDays);
+  }, [initial.schedule.closedDates, initial.closedDays]);
+
+  const closedByName = useMemo(() => {
+    return Object.fromEntries(
+      closedDays.map((d) => [d.dateKey, d.createdByName]),
+    );
+  }, [closedDays]);
 
   const lastSlot = useMemo(
     () =>
@@ -128,11 +141,109 @@ export function VisitScheduleSettings({
     });
   }
 
+  function toggleClosedDate(dateKey: string, closed: boolean) {
+    setError(null);
+    setSaved(null);
+    startTransition(async () => {
+      const result = await toggleVisitClosedDateAction({ dateKey, closed });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      if (closed) {
+        setClosedDates((prev) =>
+          prev.includes(dateKey) ? prev : [...prev, dateKey].sort(),
+        );
+      } else {
+        setClosedDates((prev) => prev.filter((d) => d !== dateKey));
+        setClosedDays((prev) => prev.filter((d) => d.dateKey !== dateKey));
+      }
+      setSaved(result.message ?? "Día actualizado.");
+      router.refresh();
+    });
+  }
+
+  function addClosedDateImmediate() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(extraDate)) return;
+    const dateKey = extraDate;
+    setExtraDate("");
+    toggleClosedDate(dateKey, true);
+  }
+
   if (!initial.canEdit) {
+    if (!initial.canEditClosedDays) {
+      return (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-sm text-[var(--muted-foreground)]">
+          Agenda de visitas:{" "}
+          <span className="text-[var(--foreground)]">{initial.summary}</span>.
+        </div>
+      );
+    }
+
     return (
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-sm text-[var(--muted-foreground)]">
-        Agenda de visitas: <span className="text-[var(--foreground)]">{initial.summary}</span>
-        . Los feriados inamovibles y cierres los configura un administrador.
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--card)]">
+        <div className="px-4 py-3">
+          <p className="text-sm font-medium">Días no laborables</p>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Agenda: {initial.summary}. Podés marcar cierres; queda registrado
+            quién lo determinó. Horarios y feriados los configura un
+            administrador.
+          </p>
+        </div>
+        <div className="space-y-3 border-t border-[var(--border)] px-4 py-4">
+          <div className="flex flex-wrap gap-2">
+            <DateInput
+              value={extraDate}
+              onChange={setExtraDate}
+              className="max-w-[200px]"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || !extraDate}
+              onClick={addClosedDateImmediate}
+            >
+              Marcar no laborable
+            </Button>
+          </div>
+          {closedDates.length > 0 ? (
+            <ul className="space-y-1">
+              {closedDates.map((d) => (
+                <li
+                  key={d}
+                  className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-1.5 text-sm"
+                >
+                  <span>
+                    {formatClosedLabel(d)}
+                    {closedByName[d] ? (
+                      <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">
+                        Determinado por {closedByName[d]}
+                      </span>
+                    ) : null}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--destructive)]"
+                    disabled={pending}
+                    onClick={() => toggleClosedDate(d, false)}
+                  >
+                    Quitar
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Sin días no laborables extra.
+            </p>
+          )}
+          {error ? (
+            <p className="text-sm text-[var(--destructive)]">{error}</p>
+          ) : null}
+          {saved ? (
+            <p className="text-sm text-emerald-700">{saved}</p>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -279,9 +390,11 @@ export function VisitScheduleSettings({
           </div>
 
           <div className="space-y-2">
-            <Label>Días cerrados adicionales</Label>
+            <Label>Días no laborables</Label>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Puentes, vacaciones u otros feriados no inamovibles.
+              En estos días no se pueden coordinar visitas (portal ni agenda).
+              Sirve para puentes, vacaciones u otros cierres. También se pueden
+              marcar desde Agenda.
             </p>
             <div className="flex flex-wrap gap-2">
               <DateInput
@@ -300,7 +413,18 @@ export function VisitScheduleSettings({
                     key={d}
                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-1.5 text-sm"
                   >
-                    <span>{formatClosedLabel(d)}</span>
+                    <span>
+                      {formatClosedLabel(d)}
+                      {closedByName[d] ? (
+                        <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">
+                          Determinado por {closedByName[d]}
+                        </span>
+                      ) : (
+                        <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">
+                          Sin atribución (dato anterior)
+                        </span>
+                      )}
+                    </span>
                     <button
                       type="button"
                       className="text-xs text-[var(--destructive)]"
@@ -315,7 +439,7 @@ export function VisitScheduleSettings({
               </ul>
             ) : (
               <p className="text-xs text-[var(--muted-foreground)]">
-                Sin cierres extra.
+                Sin días no laborables extra.
               </p>
             )}
           </div>

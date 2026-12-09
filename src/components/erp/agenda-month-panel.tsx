@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AgendaVisitForm } from "@/components/erp/agenda-visit-form";
 import { formatDateOnly } from "@/lib/dates";
+import { toggleVisitClosedDateAction } from "@/server/actions/visit-bookings";
 import type { VisitBookableProperty } from "@/server/actions/visit-bookings";
 
 export type AgendaVisitItem = {
@@ -32,9 +34,18 @@ type Props = {
   todayKey: string;
   cells: AgendaMonthCell[];
   visitsByDay: Record<string, AgendaVisitItem[]>;
+  /** Fechas YYYY-MM-DD no laborables (cierres + feriados). */
+  closedDateKeys: string[];
+  /** Solo cierres manuales (se pueden quitar desde acá). */
+  manualClosedDateKeys: string[];
+  closedDayByKey: Record<
+    string,
+    { createdByName: string | null; createdAt: string }
+  >;
   properties: VisitBookableProperty[];
   scheduleSummary: string;
   canCreate: boolean;
+  canEditClosedDays: boolean;
   prevHref: string;
   nextHref: string;
 };
@@ -48,26 +59,62 @@ export function AgendaMonthPanel({
   todayKey,
   cells,
   visitsByDay,
+  closedDateKeys,
+  manualClosedDateKeys,
+  closedDayByKey,
   properties,
   scheduleSummary,
   canCreate,
+  canEditClosedDays,
   prevHref,
   nextHref,
 }: Props) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
   const [selectedKey, setSelectedKey] = useState<string | null>(todayKey);
   const [showForm, setShowForm] = useState(false);
   const [formDateKey, setFormDateKey] = useState<string | undefined>();
   const [formInstance, setFormInstance] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const closedSet = useMemo(() => new Set(closedDateKeys), [closedDateKeys]);
+  const manualClosedSet = useMemo(
+    () => new Set(manualClosedDateKeys),
+    [manualClosedDateKeys],
+  );
 
   const selectedVisits = useMemo(
     () => (selectedKey ? (visitsByDay[selectedKey] ?? []) : []),
     [selectedKey, visitsByDay],
   );
+  const selectedIsClosed = selectedKey ? closedSet.has(selectedKey) : false;
+  const selectedIsManualClosed = selectedKey
+    ? manualClosedSet.has(selectedKey)
+    : false;
 
   function openForm(dateKey?: string) {
+    if (dateKey && closedSet.has(dateKey)) {
+      setError("Ese día es no laborable: no se pueden coordinar visitas.");
+      setSelectedKey(dateKey);
+      return;
+    }
+    setError(null);
     setFormDateKey(dateKey);
     if (dateKey) setSelectedKey(dateKey);
     setShowForm(true);
+  }
+
+  function toggleClosed(dateKey: string, closed: boolean) {
+    setError(null);
+    startTransition(async () => {
+      const result = await toggleVisitClosedDateAction({ dateKey, closed });
+      if (!result.ok) {
+        setError(result.error ?? "No se pudo actualizar el día.");
+        return;
+      }
+      if (closed) setShowForm(false);
+      router.refresh();
+    });
   }
 
   return (
@@ -92,16 +139,26 @@ export function AgendaMonthPanel({
             </Link>
           </div>
           <p className="w-full text-xs text-[var(--muted-foreground)] sm:w-auto">
-            Turnos ({scheduleSummary}). También propiedades fuera del portal.
+            Turnos ({scheduleSummary}). Los días no laborables no ofrecen
+            horarios.
           </p>
         </div>
         {canCreate ? (
-          <Button size="sm" type="button" onClick={() => openForm(selectedKey ?? undefined)}>
+          <Button
+            size="sm"
+            type="button"
+            disabled={selectedIsClosed}
+            onClick={() => openForm(selectedKey ?? undefined)}
+          >
             <Plus className="size-4" />
             Nueva visita
           </Button>
         ) : null}
       </div>
+
+      {error ? (
+        <p className="text-sm text-[var(--destructive)]">{error}</p>
+      ) : null}
 
       {showForm && canCreate ? (
         <AgendaVisitForm
@@ -134,6 +191,7 @@ export function AgendaMonthPanel({
             const dayVisits = visitsByDay[cell.dateKey] ?? [];
             const isToday = cell.dateKey === todayKey;
             const isSelected = cell.dateKey === selectedKey;
+            const isClosed = closedSet.has(cell.dateKey);
             return (
               <div
                 key={cell.dateKey}
@@ -147,13 +205,17 @@ export function AgendaMonthPanel({
                   }
                 }}
                 onDoubleClick={() => {
-                  if (canCreate) openForm(cell.dateKey);
+                  if (canCreate && !isClosed) openForm(cell.dateKey);
                 }}
                 className={`min-h-[5.5rem] cursor-pointer border-b border-r border-[var(--border)] p-1.5 text-left align-top transition sm:min-h-[6.5rem] sm:p-2 ${
                   isSelected
                     ? "bg-[var(--primary)]/5 ring-2 ring-inset ring-[var(--primary)]"
                     : "hover:bg-[var(--muted)]/50"
-                } ${!cell.inMonth ? "bg-[var(--muted)]/20" : ""}`}
+                } ${!cell.inMonth ? "bg-[var(--muted)]/20" : ""} ${
+                  isClosed && cell.inMonth
+                    ? "bg-[var(--muted)]/60 text-[var(--muted-foreground)]"
+                    : ""
+                }`}
               >
                 <div className="mb-1 flex items-center justify-between gap-1">
                   <span
@@ -167,7 +229,7 @@ export function AgendaMonthPanel({
                   >
                     {cell.day}
                   </span>
-                  {canCreate && cell.inMonth ? (
+                  {canCreate && cell.inMonth && !isClosed ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -182,23 +244,29 @@ export function AgendaMonthPanel({
                     </button>
                   ) : null}
                 </div>
-                <div className="space-y-0.5">
-                  {dayVisits.slice(0, 3).map((v) => (
-                    <p
-                      key={v.id}
-                      className="truncate rounded bg-[var(--muted)]/80 px-1 py-0.5 text-[10px] leading-tight text-[var(--foreground)] sm:text-xs"
-                      title={`${v.timeLabel} · ${v.name} · ${v.propertyTitle}`}
-                    >
-                      <span className="font-medium">{v.timeLabel}</span>{" "}
-                      {v.name}
-                    </p>
-                  ))}
-                  {dayVisits.length > 3 ? (
-                    <p className="px-1 text-[10px] text-[var(--muted-foreground)]">
-                      +{dayVisits.length - 3} más
-                    </p>
-                  ) : null}
-                </div>
+                {isClosed && cell.inMonth ? (
+                  <p className="px-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                    No laborable
+                  </p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {dayVisits.slice(0, 3).map((v) => (
+                      <p
+                        key={v.id}
+                        className="truncate rounded bg-[var(--muted)]/80 px-1 py-0.5 text-[10px] leading-tight text-[var(--foreground)] sm:text-xs"
+                        title={`${v.timeLabel} · ${v.name} · ${v.propertyTitle}`}
+                      >
+                        <span className="font-medium">{v.timeLabel}</span>{" "}
+                        {v.name}
+                      </p>
+                    ))}
+                    {dayVisits.length > 3 ? (
+                      <p className="px-1 text-[10px] text-[var(--muted-foreground)]">
+                        +{dayVisits.length - 3} más
+                      </p>
+                    ) : null}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -213,21 +281,60 @@ export function AgendaMonthPanel({
                 {formatDateOnly(selectedKey)}
               </p>
               <p className="text-xs text-[var(--muted-foreground)]">
-                {selectedVisits.length === 0
-                  ? "Sin visitas este día"
-                  : `${selectedVisits.length} visita${selectedVisits.length === 1 ? "" : "s"}`}
+                {selectedIsClosed
+                  ? selectedIsManualClosed
+                    ? `No laborable${
+                        closedDayByKey[selectedKey]?.createdByName
+                          ? ` · marcado por ${closedDayByKey[selectedKey]!.createdByName}`
+                          : ""
+                      }`
+                    : "No laborable (feriado) — sin horarios de visita"
+                  : selectedVisits.length === 0
+                    ? "Sin visitas este día"
+                    : `${selectedVisits.length} visita${selectedVisits.length === 1 ? "" : "s"}`}
               </p>
             </div>
-            {canCreate ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => openForm(selectedKey)}
-              >
-                + Visita
-              </Button>
-            ) : null}
+            <div className="flex flex-wrap gap-2">
+              {canEditClosedDays ? (
+                selectedIsClosed ? (
+                  selectedIsManualClosed ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() => toggleClosed(selectedKey, false)}
+                    >
+                      Marcar laborable
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      Feriado configurado en Visitas.
+                    </p>
+                  )
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => toggleClosed(selectedKey, true)}
+                  >
+                    Marcar no laborable
+                  </Button>
+                )
+              ) : null}
+              {canCreate && !selectedIsClosed ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openForm(selectedKey)}
+                >
+                  + Visita
+                </Button>
+              ) : null}
+            </div>
           </div>
           {selectedVisits.length === 0 ? null : (
             <div className="space-y-2">
@@ -257,7 +364,7 @@ export function AgendaMonthPanel({
       ) : null}
 
       <p className="text-xs text-[var(--muted-foreground)]">
-        {year}-{String(month).padStart(2, "0")} · Gestioná el detalle en{" "}
+        {year}-{String(month).padStart(2, "0")} · Horarios y feriados en{" "}
         <Link href="/visitas" className="text-[var(--primary)] underline">
           Visitas
         </Link>

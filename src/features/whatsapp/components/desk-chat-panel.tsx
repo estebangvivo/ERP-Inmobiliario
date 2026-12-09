@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   createDeskThreadAction,
   sendDeskMessageAction,
@@ -88,14 +87,16 @@ export function DeskChatPanel({
   const [showNew, setShowNew] = useState(Boolean(prefill));
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
   const [title, setTitle] = useState(prefill?.title ?? "");
-  const [message, setMessage] = useState(prefill?.summary ?? "");
+  const [composerKey, setComposerKey] = useState(0);
+  const [defaultBody, setDefaultBody] = useState(prefill?.summary ?? "");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (prefill) {
       setShowNew(true);
       setTitle(prefill.title);
-      setMessage(prefill.summary);
+      setDefaultBody(prefill.summary);
+      setComposerKey((k) => k + 1);
     }
   }, [prefill]);
 
@@ -125,30 +126,37 @@ export function DeskChatPanel({
     );
   }
 
-  function createThread() {
-    setError(null);
-    if (selectedAgents.length === 0) {
-      setError("Elegí al menos un compañero.");
-      return;
-    }
-    if (!message.trim()) {
-      setError("Escribí un mensaje inicial.");
-      return;
-    }
-    startTransition(async () => {
-      const result = await createDeskThreadAction({
-        participantUserIds: selectedAgents,
-        title: title.trim() || undefined,
-        relatedWhatsAppSessionId: prefill?.sessionId,
-        initialMessage: message.trim(),
-      });
-      if (!result.ok) {
-        setError(result.error ?? "Error");
+  function createThread(formData: FormData) {
+    return new Promise<void>((resolve) => {
+      setError(null);
+      if (selectedAgents.length === 0) {
+        setError("Elegí al menos un compañero.");
+        resolve();
         return;
       }
-      setShowNew(false);
-      router.push(`/whatsapp/equipo?thread=${result.threadId}`);
-      router.refresh();
+      for (const userId of selectedAgents) {
+        formData.append("participantUserIds", userId);
+      }
+      if (title.trim()) formData.set("title", title.trim());
+      if (prefill?.sessionId) {
+        formData.set("relatedWhatsAppSessionId", prefill.sessionId);
+      }
+      startTransition(async () => {
+        const result = await createDeskThreadAction(formData);
+        if (!result.ok) {
+          setError(result.error ?? "Error");
+          resolve();
+          return;
+        }
+        setShowNew(false);
+        setSelectedAgents([]);
+        setTitle("");
+        setDefaultBody("");
+        setComposerKey((k) => k + 1);
+        router.push(`/whatsapp/equipo?thread=${result.threadId}`);
+        router.refresh();
+        resolve();
+      });
     });
   }
 
@@ -223,18 +231,23 @@ export function DeskChatPanel({
           </div>
           <div className="space-y-1">
             <Label>Mensaje</Label>
-            <Textarea
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              rows={5}
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Podés pegar una captura (Ctrl+V / Cmd+V) o adjuntar archivos con el clip.
+            </p>
+            <ChatComposer
+              key={composerKey}
+              multiline
+              defaultBody={defaultBody}
+              pending={pending}
+              placeholder="Escribí el mensaje inicial…"
+              submitLabel="Crear conversación"
+              className="rounded-lg border border-[var(--border)]"
+              onSubmit={createThread}
             />
           </div>
           {error ? (
             <p className="text-sm text-[var(--destructive)]">{error}</p>
           ) : null}
-          <Button type="button" disabled={pending} onClick={createThread}>
-            {pending ? "Creando…" : "Crear conversación"}
-          </Button>
         </section>
       ) : null}
 

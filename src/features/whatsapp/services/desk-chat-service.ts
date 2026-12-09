@@ -310,6 +310,7 @@ export async function createDeskThread(input: {
   title?: string;
   relatedWhatsAppSessionId?: string;
   initialMessage?: string;
+  attachments?: DeskOutboundAttachment[];
 }) {
   const uniqueParticipants = [
     ...new Set([input.createdById, ...input.participantUserIds]),
@@ -330,7 +331,11 @@ export async function createDeskThread(input: {
   }
 
   const now = new Date();
-  const initial = input.initialMessage?.trim() || null;
+  const initial = input.initialMessage?.trim() || "";
+  const attachments = input.attachments ?? [];
+  if (!initial && attachments.length === 0) {
+    throw new Error("EMPTY_MESSAGE");
+  }
 
   const thread = await prisma.agentDeskThread.create({
     data: {
@@ -344,19 +349,6 @@ export async function createDeskThread(input: {
           lastReadAt: userId === input.createdById ? now : null,
         })),
       },
-      ...(initial
-        ? {
-            messages: {
-              create: {
-                senderId: input.createdById,
-                body: initial,
-              },
-            },
-          }
-        : {}),
-    },
-    include: {
-      messages: { orderBy: { createdAt: "desc" }, take: 1 },
     },
   });
 
@@ -370,16 +362,13 @@ export async function createDeskThread(input: {
     },
   });
 
-  if (initial && thread.messages[0]) {
-    await publishDeskMessageEvent({
-      organizationId: input.organizationId,
-      threadId: thread.id,
-      messageId: thread.messages[0].id,
-      senderId: input.createdById,
-      body: initial,
-      title: thread.title,
-    });
-  }
+  await sendDeskMessage({
+    threadId: thread.id,
+    organizationId: input.organizationId,
+    senderId: input.createdById,
+    body: initial,
+    attachments,
+  });
 
   return thread;
 }

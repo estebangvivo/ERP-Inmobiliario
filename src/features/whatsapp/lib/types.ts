@@ -40,6 +40,9 @@ export type BotPayload = {
   areaNote?: string;
   /** Área propia de la empresa (ABM de áreas) pedida por el cliente. */
   orgAreaName?: string;
+  orgAreaId?: string;
+  /** Orden del menú de áreas enviado (ids del ABM) para interpretar números. */
+  areaMenuIds?: string[];
   userId?: string;
   contactFirstName?: string;
   orgRole?: OrganizationRole;

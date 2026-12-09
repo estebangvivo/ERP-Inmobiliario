@@ -154,3 +154,46 @@ export function matchAreaFromMenuChoice(
   if (n == null) return null;
   return AREA_MENU_ROWS[n - 1]?.area ?? null;
 }
+
+/** Prefijo de ids de lista interactiva para áreas del ABM. */
+export const ORG_AREA_BUTTON_PREFIX = "org_area_";
+
+export function orgAreaButtonId(areaId: string): string {
+  return `${ORG_AREA_BUTTON_PREFIX}${areaId}`;
+}
+
+export function orgAreaIdFromButtonId(id: string): string | null {
+  if (!id.startsWith(ORG_AREA_BUTTON_PREFIX)) return null;
+  const areaId = id.slice(ORG_AREA_BUTTON_PREFIX.length).trim();
+  return areaId || null;
+}
+
+/**
+ * Intenta mapear un área del ABM a la especialidad fija del bot
+ * (p. ej. "Ventas y Alquileres" → SALES_RENTALS para el flujo comercial).
+ */
+export function mapOrgAreaNameToAgentArea(
+  name: string,
+): WhatsAppAgentArea | null {
+  const n = normalizeWhatsAppMatchText(name);
+  if (!n) return null;
+  if (/\b(venta|alquiler)/.test(n)) return "SALES_RENTALS";
+  if (/\b(obra|manten)/.test(n)) return "WORKS";
+  if (/\bcontrato/.test(n)) return "CONTRACTS";
+  if (/\b(caja|cobro|pago)/.test(n)) return "CASH";
+  return null;
+}
+
+/** Descripción corta para el menú (keywords o description del ABM). */
+export function orgAreaMenuDescription(area: {
+  description: string | null;
+  keywords: string[];
+}): string {
+  if (area.description?.trim()) {
+    return area.description.trim().slice(0, 72);
+  }
+  if (area.keywords.length > 0) {
+    return area.keywords.slice(0, 4).join(", ").slice(0, 72);
+  }
+  return "Consultas de esta área";
+}

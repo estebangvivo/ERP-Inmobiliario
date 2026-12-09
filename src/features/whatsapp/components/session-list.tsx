@@ -186,7 +186,8 @@ export function SessionList({
                     {s.assignedAgentName ? ` · ${s.assignedAgentName}` : ""}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {s.status === "WAITING_AGENT" ||
+                    {s.status === "BOT_ACTIVE" ||
+                    s.status === "WAITING_AGENT" ||
                     (s.status === "AGENT_HANDLED" &&
                       s.assignedAgentId !== currentUserId) ? (
                       <>

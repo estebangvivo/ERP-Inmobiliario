@@ -148,7 +148,8 @@ export function ChatThread({
             </p>
           </div>
           <div className="flex max-w-full flex-wrap gap-1">
-            {session.status === "WAITING_AGENT" ? (
+            {session.status === "WAITING_AGENT" ||
+            session.status === "BOT_ACTIVE" ? (
               <Button
                 type="button"
                 size="sm"

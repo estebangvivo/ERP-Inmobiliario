@@ -119,6 +119,11 @@ export function parseBotPayload(value: Prisma.JsonValue | null): BotPayload {
     propertyType:
       typeof o.propertyType === "string" ? o.propertyType : undefined,
     areaNote: typeof o.areaNote === "string" ? o.areaNote : undefined,
+    orgAreaName: typeof o.orgAreaName === "string" ? o.orgAreaName : undefined,
+    orgAreaId: typeof o.orgAreaId === "string" ? o.orgAreaId : undefined,
+    areaMenuIds: Array.isArray(o.areaMenuIds)
+      ? o.areaMenuIds.filter((id): id is string => typeof id === "string")
+      : undefined,
     userId: typeof o.userId === "string" ? o.userId : undefined,
     contactFirstName:
       typeof o.contactFirstName === "string" ? o.contactFirstName : undefined,

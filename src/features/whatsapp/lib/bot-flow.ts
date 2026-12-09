@@ -8,9 +8,14 @@ import { parseBotPayload, upsertLeadFromWhatsAppBot } from "@/features/whatsapp/
 import {
   AREA_MENU_ROWS,
   areaFromButtonId,
+  mapOrgAreaNameToAgentArea,
   matchAreaFromFreeText,
   matchAreaFromMenuChoice,
   matchSalesIntentFromFreeText,
+  normalizeWhatsAppMatchText,
+  orgAreaButtonId,
+  orgAreaIdFromButtonId,
+  orgAreaMenuDescription,
   parseMenuChoiceNumber,
   WHATSAPP_AGENT_AREA_LABELS,
 } from "@/features/whatsapp/lib/areas";
@@ -28,7 +33,12 @@ import {
   autoRouteChatSession,
   autoRouteChatSessionAmongUsers,
 } from "@/features/whatsapp/services/agent-routing-service";
-import { matchOrgAreaFromText } from "@/features/whatsapp/services/org-area-service";
+import {
+  getOrgAreaById,
+  listActiveOrgAreasForMenu,
+  matchOrgAreaFromText,
+  type OrgAreaMatch,
+} from "@/features/whatsapp/services/org-area-service";
 import {
   lookupWhatsAppContact,
   type WhatsAppContactProfile,
@@ -301,6 +311,37 @@ async function resolveContact(
   return { payload: payloadFromProfile(payload, profile), profile };
 }
 
+async function resolveAreaMenuRows(
+  organizationId: string,
+): Promise<{
+  rows: Array<{ id: string; title: string; description: string }>;
+  areaMenuIds: string[];
+  orgAreas: OrgAreaMatch[];
+}> {
+  const orgAreas = await listActiveOrgAreasForMenu(organizationId);
+  if (orgAreas.length > 0) {
+    return {
+      orgAreas,
+      areaMenuIds: orgAreas.map((a) => a.id),
+      rows: orgAreas.map((a) => ({
+        id: orgAreaButtonId(a.id),
+        title: a.name.slice(0, 24),
+        description: orgAreaMenuDescription(a),
+      })),
+    };
+  }
+  // Fallback si la inmobiliaria aún no cargó áreas en el ABM.
+  return {
+    orgAreas: [],
+    areaMenuIds: [],
+    rows: AREA_MENU_ROWS.map((r) => ({
+      id: r.id,
+      title: r.title,
+      description: r.description,
+    })),
+  };
+}
+
 async function sendAreaMenu(
   session: WhatsAppChatSession,
   credentials: WhatsAppCredentials,
@@ -312,18 +353,121 @@ async function sendAreaMenu(
     ? `¡Hola ${name}! Soy el asistente de la inmobiliaria. ¿Con qué área te podemos ayudar?`
     : "¡Hola! Soy el asistente de la inmobiliaria. ¿Con qué área te podemos ayudar?";
 
+  const { rows, areaMenuIds } = await resolveAreaMenuRows(
+    session.organizationId,
+  );
+
   await sendBotList(
     session,
     credentials,
     body,
-    AREA_MENU_ROWS.map((r) => ({
-      id: r.id,
-      title: r.title,
-      description: r.description,
-    })),
+    rows,
     "AREA_MENU",
-    payload,
+    { ...payload, areaMenuIds: areaMenuIds.length ? areaMenuIds : undefined },
   );
+}
+
+async function completeOrgAreaHandoff(
+  session: WhatsAppChatSession,
+  credentials: WhatsAppCredentials,
+  payload: BotPayload,
+  match: OrgAreaMatch,
+  areaNote?: string,
+) {
+  const mapped = mapOrgAreaNameToAgentArea(match.name);
+  const nextPayload: BotPayload = {
+    ...payload,
+    area: mapped ?? undefined,
+    orgAreaName: match.name,
+    orgAreaId: match.id,
+    areaNote: areaNote ?? payload.areaNote,
+    areaMenuIds: undefined,
+  };
+
+  if (mapped === "SALES_RENTALS" && !areaNote) {
+    await handleAreaSelection(session, credentials, nextPayload, mapped);
+    return;
+  }
+
+  if (!areaNote) {
+    await sendBotText(
+      session,
+      credentials,
+      `Contanos brevemente tu consulta de ${match.name}:`,
+    );
+    await updateSessionBotState(session.id, {
+      botStep: "COLLECT_AREA_NOTE",
+      botPayload: nextPayload,
+      requestedArea: mapped,
+      status: "BOT_ACTIVE",
+    });
+    return;
+  }
+
+  const leadId = await upsertLeadFromWhatsAppBot({
+    organizationId: session.organizationId,
+    phone: session.waContactPhone,
+    contactName: session.waContactName,
+    payload: nextPayload,
+    existingLeadId: session.leadId,
+  });
+
+  await updateSessionBotState(session.id, {
+    botStep: null,
+    botPayload: nextPayload,
+    status: "WAITING_AGENT",
+    leadId,
+    requestedArea: mapped,
+  });
+
+  await sendBotText(
+    session,
+    credentials,
+    `Perfecto. Te vamos a conectar con alguien del área de *${match.name}*. Te atenderán en breve.`,
+  );
+
+  const notifyUserIds =
+    match.agentUserIds.length > 0
+      ? match.agentUserIds
+      : (await listWhatsAppEligibleAgents(session.organizationId, {
+          area: mapped,
+        })).map((a) => a.userId);
+
+  publishWhatsAppInboxEvent({
+    type: "session.waiting_agent",
+    organizationId: session.organizationId,
+    sessionId: session.id,
+    payload: {
+      leadId,
+      phone: session.waContactPhone,
+      area: mapped,
+      notifyUserIds,
+      senderName: session.waContactName ?? session.waContactPhone,
+      preview: `Nueva consulta · ${match.name}`,
+      href: `/whatsapp?session=${session.id}`,
+    },
+  });
+
+  try {
+    const org = await prisma.organization.findUnique({
+      where: { id: session.organizationId },
+      select: { waRoutingMode: true },
+    });
+    if (org?.waRoutingMode && org.waRoutingMode !== "MANUAL") {
+      if (match.agentUserIds.length > 0) {
+        await autoRouteChatSessionAmongUsers({
+          sessionId: session.id,
+          organizationId: session.organizationId,
+          routingMode: org.waRoutingMode,
+          candidateUserIds: match.agentUserIds,
+        });
+      } else {
+        await tryAutoRoute(session.id, session.organizationId, mapped);
+      }
+    }
+  } catch {
+    /* queda en espera para toma manual */
+  }
 }
 
 async function sendSalesIntentMenu(
@@ -471,76 +615,21 @@ async function tryOrgAreaHandoff(
   credentials: WhatsAppCredentials,
   payload: BotPayload,
   text: string,
+  opts?: { treatAsNote?: boolean },
 ): Promise<boolean> {
   const match = await matchOrgAreaFromText(session.organizationId, text);
   if (!match) return false;
 
-  const nextPayload: BotPayload = {
-    ...payload,
-    area: undefined,
-    orgAreaName: match.name,
-    areaNote: text,
-  };
-  const leadId = await upsertLeadFromWhatsAppBot({
-    organizationId: session.organizationId,
-    phone: session.waContactPhone,
-    contactName: session.waContactName,
-    payload: nextPayload,
-    existingLeadId: session.leadId,
-  });
-
-  await updateSessionBotState(session.id, {
-    botStep: null,
-    botPayload: nextPayload,
-    status: "WAITING_AGENT",
-    leadId,
-    requestedArea: null,
-  });
-
-  await sendBotText(
+  // Si el cliente eligió el área por nombre ("servicios"), pedimos detalle.
+  // Si ya escribió una consulta que menciona el área, usamos ese texto como nota.
+  const treatAsNote = opts?.treatAsNote ?? text.trim().split(/\s+/).length >= 3;
+  await completeOrgAreaHandoff(
     session,
     credentials,
-    `Perfecto. Te vamos a conectar con alguien del área de *${match.name}*. Te atenderán en breve.`,
+    payload,
+    match,
+    treatAsNote ? text : undefined,
   );
-
-  // Avisa a las personas del área; si no hay ninguna cargada, a los agentes de WhatsApp.
-  const notifyUserIds =
-    match.agentUserIds.length > 0
-      ? match.agentUserIds
-      : (await listWhatsAppEligibleAgents(session.organizationId)).map(
-          (a) => a.userId,
-        );
-  publishWhatsAppInboxEvent({
-    type: "session.waiting_agent",
-    organizationId: session.organizationId,
-    sessionId: session.id,
-    payload: {
-      leadId,
-      phone: session.waContactPhone,
-      area: null,
-      notifyUserIds,
-      senderName: session.waContactName ?? session.waContactPhone,
-      preview: `Nueva consulta · ${match.name}`,
-      href: `/whatsapp?session=${session.id}`,
-    },
-  });
-
-  try {
-    const org = await prisma.organization.findUnique({
-      where: { id: session.organizationId },
-      select: { waRoutingMode: true },
-    });
-    if (org?.waRoutingMode && org.waRoutingMode !== "MANUAL") {
-      await autoRouteChatSessionAmongUsers({
-        sessionId: session.id,
-        organizationId: session.organizationId,
-        routingMode: org.waRoutingMode,
-        candidateUserIds: match.agentUserIds,
-      });
-    }
-  } catch {
-    /* queda en espera para toma manual */
-  }
   return true;
 }
 
@@ -807,8 +896,67 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
   }
 
   if (step === "AREA_MENU") {
-    const isNumberedChoice =
-      parseMenuChoiceNumber(text, AREA_MENU_ROWS.length) != null;
+    const menu = await resolveAreaMenuRows(session.organizationId);
+    const menuIds =
+      payload.areaMenuIds && payload.areaMenuIds.length > 0
+        ? payload.areaMenuIds
+        : menu.areaMenuIds;
+    const menuSize = menuIds.length > 0 ? menuIds.length : AREA_MENU_ROWS.length;
+    const choiceN = parseMenuChoiceNumber(text, menuSize);
+    const isNumberedChoice = choiceN != null;
+
+    const buttonOrgAreaId = input.interactiveId
+      ? orgAreaIdFromButtonId(input.interactiveId)
+      : null;
+
+    let selectedOrg: OrgAreaMatch | null = null;
+    if (buttonOrgAreaId) {
+      selectedOrg = await getOrgAreaById(
+        session.organizationId,
+        buttonOrgAreaId,
+      );
+    } else if (choiceN != null && menuIds.length > 0) {
+      const id = menuIds[choiceN - 1];
+      if (id) {
+        selectedOrg =
+          menu.orgAreas.find((a) => a.id === id) ??
+          (await getOrgAreaById(session.organizationId, id));
+      }
+    } else if (text && menu.orgAreas.length > 0) {
+      const normalized = normalizeWhatsAppMatchText(text);
+      selectedOrg =
+        menu.orgAreas.find(
+          (a) =>
+            normalizeWhatsAppMatchText(a.name) === normalized ||
+            a.keywords.some(
+              (kw) => normalizeWhatsAppMatchText(kw) === normalized,
+            ),
+        ) ?? null;
+      if (!selectedOrg) {
+        // Coincidencia parcial por score (nombre/keywords en frase).
+        selectedOrg = await matchOrgAreaFromText(
+          session.organizationId,
+          text,
+        );
+        // Si matcheó por frase larga, es consulta + área → nota incluida.
+        if (selectedOrg && text.trim().split(/\s+/).length >= 3) {
+          await completeOrgAreaHandoff(
+            session,
+            credentials,
+            payload,
+            selectedOrg,
+            text,
+          );
+          return;
+        }
+      }
+    }
+
+    if (selectedOrg) {
+      await completeOrgAreaHandoff(session, credentials, payload, selectedOrg);
+      return;
+    }
+
     if (
       !buttonArea &&
       !isNumberedChoice &&
@@ -816,9 +964,11 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
     ) {
       return;
     }
+
+    // Fallback al menú fijo histórico (sin ABM) o elección por enum.
     const area =
       buttonArea ??
-      matchAreaFromMenuChoice(text) ??
+      (menuIds.length === 0 ? matchAreaFromMenuChoice(text) : null) ??
       matchAreaFromFreeText(text);
 
     if (!area) {
@@ -839,8 +989,32 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
       );
       return;
     }
+
+    if (payload.orgAreaId || payload.orgAreaName) {
+      const match = payload.orgAreaId
+        ? await getOrgAreaById(session.organizationId, payload.orgAreaId)
+        : await matchOrgAreaFromText(
+            session.organizationId,
+            payload.orgAreaName ?? "",
+          );
+      if (match) {
+        await completeOrgAreaHandoff(
+          session,
+          credentials,
+          payload,
+          match,
+          text,
+        );
+        return;
+      }
+    }
+
     const area = payload.area ?? session.requestedArea;
-    const nextPayload: BotPayload = { ...payload, areaNote: text, area: area ?? undefined };
+    const nextPayload: BotPayload = {
+      ...payload,
+      areaNote: text,
+      area: area ?? undefined,
+    };
     await requestHumanHandoff(session, credentials, nextPayload, area);
     return;
   }

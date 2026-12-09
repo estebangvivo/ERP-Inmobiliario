@@ -1,7 +1,10 @@
 import type { WhatsAppMessageSenderType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
-import { whatsappMediaUrl } from "@/features/whatsapp/lib/media";
+import {
+  isWhatsAppMediaType,
+  whatsappMediaUrl,
+} from "@/features/whatsapp/lib/media";
 
 export async function recordInboundCustomerMessage(input: {
   sessionId: string;
@@ -164,7 +167,10 @@ export async function listSessionMessages(sessionId: string, organizationId: str
 export function mapMessageRow(
   m: Awaited<ReturnType<typeof listSessionMessages>>[number],
 ) {
-  const hasMedia = Boolean(m.mediaSizeBytes && m.mediaSizeBytes > 0);
+  const stored = Boolean(m.mediaSizeBytes && m.mediaSizeBytes > 0);
+  // Mensajes viejos: pueden recuperarse desde rawPayload vía la API de media.
+  const recoverable = !stored && isWhatsAppMediaType(m.messageType);
+  const hasMedia = stored || recoverable;
   return {
     id: m.id,
     direction: m.direction,

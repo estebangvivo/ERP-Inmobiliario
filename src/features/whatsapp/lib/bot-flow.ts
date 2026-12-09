@@ -301,6 +301,49 @@ async function resolveContact(
   return { payload: payloadFromProfile(payload, profile), profile };
 }
 
+/** Texto libre con contenido real (no solo "ok"/"si"/un número suelto). */
+function isSubstantiveFreeText(text: string): boolean {
+  const t = text
+    .trim()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  if (!t) return false;
+  if (/^\d{1,2}$/.test(t)) return false;
+  if (
+    /^(ok(ay)?|si|sip|sep|dale|listo|bueno|bien|ya|gracias|hola|holis|menu|menú)([\s!.]*)$/i.test(
+      t,
+    )
+  ) {
+    return false;
+  }
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length >= 3) return true;
+  if (t.length >= 18) return true;
+  // Consultas típicas cortas: "transferir expensas", "ver contrato", etc.
+  return /(expens|transfer|alquiler|contrato|deuda|pago|cobr|tasar|comprar|vender|obra|reclamo|consulta|turno|visita|disponible)/i.test(
+    t,
+  );
+}
+
+async function sendAreaMenuHint(
+  session: WhatsAppChatSession,
+  credentials: WhatsAppCredentials,
+) {
+  const lines = AREA_MENU_ROWS.map((r, i) => `${i + 1}. ${r.title}`);
+  await sendBotText(
+    session,
+    credentials,
+    [
+      "No te entendí del todo.",
+      "Respondé con el *número* o el nombre del área:",
+      ...lines,
+      "",
+      "También podés escribir tu consulta y te derivo con un asesor.",
+    ].join("\n"),
+  );
+}
+
 async function sendAreaMenu(
   session: WhatsAppChatSession,
   credentials: WhatsAppCredentials,
@@ -792,7 +835,20 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
 
     if (!action) {
       if (await tryOrgAreaHandoff(session, credentials, payload, text)) return;
-      await sendClientMenu(session, credentials, payload, profile);
+      if (isSubstantiveFreeText(text)) {
+        await requestHumanHandoff(
+          session,
+          credentials,
+          { ...payload, areaNote: text },
+          payload.area ?? session.requestedArea,
+        );
+        return;
+      }
+      await sendBotText(
+        session,
+        credentials,
+        "No te entendí. Elegí una opción del menú o escribí *menu* para verlas de nuevo. También podés contar tu consulta y te derivo con un asesor.",
+      );
       return;
     }
 
@@ -822,7 +878,17 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
       matchAreaFromFreeText(text);
 
     if (!area) {
-      await sendAreaMenu(session, credentials, payload, profile);
+      // Consulta libre: no repetir el saludo/menú; derivar a un humano.
+      if (!buttonArea && !isNumberedChoice && isSubstantiveFreeText(text)) {
+        await requestHumanHandoff(
+          session,
+          credentials,
+          { ...payload, areaNote: text },
+          null,
+        );
+        return;
+      }
+      await sendAreaMenuHint(session, credentials);
       return;
     }
 
@@ -862,7 +928,24 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
 
     if (!intent) {
       if (await tryOrgAreaHandoff(session, credentials, payload, text)) return;
-      await sendSalesIntentMenu(session, credentials, payload);
+      if (isSubstantiveFreeText(text)) {
+        await requestHumanHandoff(
+          session,
+          credentials,
+          {
+            ...payload,
+            area: payload.area ?? "SALES_RENTALS",
+            areaNote: text,
+          },
+          payload.area ?? "SALES_RENTALS",
+        );
+        return;
+      }
+      await sendBotText(
+        session,
+        credentials,
+        "No te entendí. Elegí una opción del menú o escribí *menu*. Si preferís, contame tu consulta y te derivo con un asesor.",
+      );
       return;
     }
 

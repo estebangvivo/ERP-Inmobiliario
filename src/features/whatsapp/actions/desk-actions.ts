@@ -136,7 +136,7 @@ export async function createDeskThreadAction(
 
 const sendSchema = z.object({
   threadId: z.string().min(1),
-  body: z.string().min(1).max(4000),
+  body: z.string().max(4000).optional().default(""),
 });
 
 export async function sendDeskMessageAction(
@@ -148,10 +148,21 @@ export async function sendDeskMessageAction(
     await requireStaff();
     const parsed = sendSchema.safeParse({
       threadId: formData.get("threadId"),
-      body: formData.get("body"),
+      body: formData.get("body") ?? "",
     });
     if (!parsed.success) {
       return { ok: false, error: "Mensaje inválido." };
+    }
+
+    const { parseAttachmentsFromFormData } = await import(
+      "@/features/whatsapp/lib/attachment-formdata"
+    );
+    const parsedFiles = await parseAttachmentsFromFormData(formData);
+    if (parsedFiles.error) {
+      return { ok: false, error: parsedFiles.error };
+    }
+    if (!parsed.data.body.trim() && parsedFiles.attachments.length === 0) {
+      return { ok: false, error: "Escribí un mensaje o adjuntá un archivo." };
     }
 
     await sendDeskMessage({
@@ -159,11 +170,16 @@ export async function sendDeskMessageAction(
       organizationId: session.organizationId,
       senderId: session.user.id,
       body: parsed.data.body,
+      attachments: parsedFiles.attachments,
     });
 
     revalidatePath("/whatsapp/equipo");
     return { ok: true, message: "Enviado." };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("supera el límite") || msg.includes("no permitido")) {
+      return { ok: false, error: msg };
+    }
     return { ok: false, error: "No se pudo enviar." };
   }
 }

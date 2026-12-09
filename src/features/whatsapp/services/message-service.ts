@@ -115,6 +115,12 @@ export async function recordOutboundAgentMessage(input: {
   body: string;
   sentByUserId?: string | null;
   waMessageId?: string | null;
+  messageType?: string;
+  mediaMetaId?: string | null;
+  mediaMimeType?: string | null;
+  mediaFileName?: string | null;
+  mediaSizeBytes?: number | null;
+  mediaData?: Buffer | null;
 }) {
   const message = await prisma.whatsAppMessage.create({
     data: {
@@ -124,8 +130,13 @@ export async function recordOutboundAgentMessage(input: {
       direction: "OUTBOUND",
       senderType: "AGENT",
       body: input.body,
-      messageType: "text",
+      messageType: input.messageType ?? "text",
       sentByUserId: input.sentByUserId ?? null,
+      mediaMetaId: input.mediaMetaId ?? null,
+      mediaMimeType: input.mediaMimeType ?? null,
+      mediaFileName: input.mediaFileName ?? null,
+      mediaSizeBytes: input.mediaSizeBytes ?? null,
+      mediaData: input.mediaData ? new Uint8Array(input.mediaData) : null,
     },
   });
 

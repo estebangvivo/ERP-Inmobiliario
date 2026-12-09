@@ -2,14 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
-import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   assignWhatsAppAgentAction,
   releaseWhatsAppSessionAction,
   sendWhatsAppReplyAction,
 } from "@/features/whatsapp/actions/inbox-actions";
+import { ChatComposer } from "@/features/whatsapp/components/chat-composer";
+import { ChatMediaBubble } from "@/features/whatsapp/components/chat-media-bubble";
 import type { BotPayload, MessageListItem } from "@/features/whatsapp/lib/types";
 import {
   WHATSAPP_AGENT_AREA_LABELS,
@@ -20,103 +20,6 @@ import { formatDateTimeAR } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 import type { WhatsAppAgentArea } from "@prisma/client";
 import Link from "next/link";
-
-function formatBytes(bytes: number | null | undefined): string | null {
-  if (!bytes || bytes <= 0) return null;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function MessageMedia({
-  message,
-  outbound,
-}: {
-  message: MessageListItem;
-  outbound: boolean;
-}) {
-  if (!message.hasMedia || !message.mediaUrl) {
-    if (
-      message.messageType === "image" ||
-      message.messageType === "video" ||
-      message.messageType === "audio" ||
-      message.messageType === "document" ||
-      message.messageType === "sticker"
-    ) {
-      return (
-        <p className="mb-1 text-xs opacity-80">
-          Archivo recibido, pero no se pudo guardar para descarga.
-        </p>
-      );
-    }
-    return null;
-  }
-
-  const mime =
-    message.mediaMimeType ??
-    (message.messageType === "image"
-      ? "image/jpeg"
-      : message.messageType === "video"
-        ? "video/mp4"
-        : message.messageType === "audio"
-          ? "audio/ogg"
-          : message.messageType === "sticker"
-            ? "image/webp"
-            : "");
-  const stored = Boolean(message.mediaSizeBytes && message.mediaSizeBytes > 0);
-  const downloadUrl = `${message.mediaUrl}?download=1`;
-  const sizeLabel = formatBytes(message.mediaSizeBytes);
-  const linkClass = outbound
-    ? "text-[var(--primary-foreground)] underline underline-offset-2"
-    : "text-[var(--primary)] underline underline-offset-2";
-
-  return (
-    <div className="mb-2 space-y-2">
-      {stored && mime.startsWith("image/") ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={message.mediaUrl}
-          alt={message.mediaFileName ?? "Imagen de WhatsApp"}
-          className="max-h-72 w-full rounded-md object-contain bg-black/5"
-        />
-      ) : null}
-      {stored && mime.startsWith("video/") ? (
-        <video
-          src={message.mediaUrl}
-          controls
-          preload="metadata"
-          className="max-h-72 w-full rounded-md bg-black/80"
-        />
-      ) : null}
-      {stored && mime.startsWith("audio/") ? (
-        <audio src={message.mediaUrl} controls preload="metadata" className="w-full" />
-      ) : null}
-      {!stored ||
-      (!mime.startsWith("image/") &&
-        !mime.startsWith("video/") &&
-        !mime.startsWith("audio/")) ? (
-        <p className="text-xs opacity-80">
-          {message.mediaFileName ??
-            (stored ? "Documento adjunto" : "Archivo de WhatsApp")}
-          {sizeLabel ? ` · ${sizeLabel}` : ""}
-          {!stored ? " · se intentará recuperar al descargar" : ""}
-        </p>
-      ) : null}
-      <a
-        href={downloadUrl}
-        download={message.mediaFileName ?? undefined}
-        className={cn(
-          "inline-flex items-center gap-1 text-xs font-medium",
-          linkClass,
-        )}
-      >
-        <Download className="h-3.5 w-3.5" />
-        {stored ? "Descargar" : "Recuperar y descargar"}
-        {message.mediaFileName ? ` (${message.mediaFileName})` : ""}
-      </a>
-    </div>
-  );
-}
 
 type ThreadSession = {
   id: string;
@@ -198,10 +101,13 @@ export function ChatThread({
   }, [messages.length, session.id]);
 
   function handleSubmit(formData: FormData) {
-    startTransition(async () => {
-      const result = await sendWhatsAppReplyAction(null, formData);
-      if (result.ok) router.refresh();
-      else if (result.error) window.alert(result.error);
+    return new Promise<void>((resolve) => {
+      startTransition(async () => {
+        const result = await sendWhatsAppReplyAction(null, formData);
+        if (result.ok) router.refresh();
+        else if (result.error) window.alert(result.error);
+        resolve();
+      });
     });
   }
 
@@ -308,7 +214,16 @@ export function ChatThread({
                     : "bg-[var(--muted)]",
                 )}
               >
-                <MessageMedia message={m} outbound={outbound} />
+                <ChatMediaBubble
+                  outbound={outbound}
+                  messageType={m.messageType}
+                  mediaUrl={m.mediaUrl}
+                  mediaMimeType={m.mediaMimeType}
+                  mediaFileName={m.mediaFileName}
+                  mediaSizeBytes={m.mediaSizeBytes}
+                  hasMedia={m.hasMedia}
+                  recoverHint
+                />
                 <p className="whitespace-pre-wrap">{m.body}</p>
                 <p
                   className={cn(
@@ -330,32 +245,23 @@ export function ChatThread({
         <div ref={messagesEndRef} />
       </div>
 
-      <form
-        action={handleSubmit}
-        className="flex shrink-0 gap-2 border-t border-[var(--border)] p-3"
-      >
-        <input type="hidden" name="sessionId" value={session.id} />
-        <Input
-          name="body"
-          placeholder={
-            replyDisabled
-              ? session.status === "BOT_ACTIVE"
-                ? "El bot está atendiendo esta conversación"
-                : session.status === "CLOSED"
-                  ? "Conversación cerrada — el cliente puede escribir para reabrir"
-                  : session.status === "WAITING_AGENT"
-                    ? "Tomá el control para responder"
-                    : "Solo el agente asignado puede responder"
-              : "Escribí un mensaje…"
-          }
-          disabled={replyDisabled || pending}
-          required
-          className="flex-1"
-        />
-        <Button type="submit" disabled={replyDisabled || pending}>
-          {pending ? "…" : "Enviar"}
-        </Button>
-      </form>
+      <ChatComposer
+        hiddenFields={{ sessionId: session.id }}
+        disabled={replyDisabled}
+        pending={pending}
+        placeholder={
+          replyDisabled
+            ? session.status === "BOT_ACTIVE"
+              ? "El bot está atendiendo esta conversación"
+              : session.status === "CLOSED"
+                ? "Conversación cerrada — el cliente puede escribir para reabrir"
+                : session.status === "WAITING_AGENT"
+                  ? "Tomá el control para responder"
+                  : "Solo el agente asignado puede responder"
+            : "Escribí un mensaje…"
+        }
+        onSubmit={handleSubmit}
+      />
     </div>
   );
 }

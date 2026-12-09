@@ -11,6 +11,8 @@ import {
   createDeskThreadAction,
   sendDeskMessageAction,
 } from "@/features/whatsapp/actions/desk-actions";
+import { ChatComposer } from "@/features/whatsapp/components/chat-composer";
+import { ChatMediaBubble } from "@/features/whatsapp/components/chat-media-bubble";
 import { useWhatsAppInboxRealtime } from "@/features/whatsapp/components/use-inbox-realtime";
 import { useStaffNotifications } from "@/features/whatsapp/components/staff-message-notifications";
 import { WHATSAPP_AGENT_AREA_LABELS } from "@/features/whatsapp/lib/areas";
@@ -56,6 +58,12 @@ type ThreadDetail = {
     senderId: string;
     senderName: string;
     createdAt: string;
+    messageType?: string;
+    mediaUrl?: string | null;
+    mediaMimeType?: string | null;
+    mediaFileName?: string | null;
+    mediaSizeBytes?: number | null;
+    hasMedia?: boolean;
   }[];
 };
 
@@ -145,9 +153,13 @@ export function DeskChatPanel({
   }
 
   function sendReply(formData: FormData) {
-    startTransition(async () => {
-      const result = await sendDeskMessageAction(null, formData);
-      if (result.ok) router.refresh();
+    return new Promise<void>((resolve) => {
+      startTransition(async () => {
+        const result = await sendDeskMessageAction(null, formData);
+        if (result.ok) router.refresh();
+        else if (result.error) window.alert(result.error);
+        resolve();
+      });
     });
   }
 
@@ -317,6 +329,15 @@ export function DeskChatPanel({
                           : "bg-[var(--muted)]",
                       )}
                     >
+                      <ChatMediaBubble
+                        outbound={mine}
+                        messageType={m.messageType}
+                        mediaUrl={m.mediaUrl}
+                        mediaMimeType={m.mediaMimeType}
+                        mediaFileName={m.mediaFileName}
+                        mediaSizeBytes={m.mediaSizeBytes}
+                        hasMedia={m.hasMedia}
+                      />
                       <p className="whitespace-pre-wrap">{m.body}</p>
                       <p className="mt-1 text-[10px] opacity-70">
                         {m.senderName} · {formatDateTimeAR(m.createdAt)}
@@ -325,22 +346,12 @@ export function DeskChatPanel({
                   );
                 })}
               </div>
-              <form
-                action={sendReply}
-                className="flex gap-2 border-t border-[var(--border)] p-3"
-              >
-                <input type="hidden" name="threadId" value={thread.id} />
-                <Input
-                  name="body"
-                  placeholder="Escribí a tu equipo…"
-                  required
-                  disabled={pending}
-                  className="flex-1"
-                />
-                <Button type="submit" disabled={pending}>
-                  Enviar
-                </Button>
-              </form>
+              <ChatComposer
+                hiddenFields={{ threadId: thread.id }}
+                pending={pending}
+                placeholder="Escribí a tu equipo…"
+                onSubmit={sendReply}
+              />
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-sm text-[var(--muted-foreground)]">

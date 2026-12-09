@@ -79,7 +79,7 @@ export async function getWhatsAppThreadAction(sessionId: string) {
 
 const sendSchema = z.object({
   sessionId: z.string().min(1),
-  body: z.string().min(1).max(4096),
+  body: z.string().max(4096).optional().default(""),
 });
 
 export async function sendWhatsAppReplyAction(
@@ -91,10 +91,21 @@ export async function sendWhatsAppReplyAction(
     await requireStaff();
     const parsed = sendSchema.safeParse({
       sessionId: formData.get("sessionId"),
-      body: formData.get("body"),
+      body: formData.get("body") ?? "",
     });
     if (!parsed.success) {
       return { ok: false, error: "Mensaje inválido." };
+    }
+
+    const { parseAttachmentsFromFormData } = await import(
+      "@/features/whatsapp/lib/attachment-formdata"
+    );
+    const parsedFiles = await parseAttachmentsFromFormData(formData);
+    if (parsedFiles.error) {
+      return { ok: false, error: parsedFiles.error };
+    }
+    if (!parsed.data.body.trim() && parsedFiles.attachments.length === 0) {
+      return { ok: false, error: "Escribí un mensaje o adjuntá un archivo." };
     }
 
     await sendAgentWhatsAppMessage({
@@ -102,6 +113,7 @@ export async function sendWhatsAppReplyAction(
       organizationId: session.organizationId,
       agentUserId: session.user.id,
       body: parsed.data.body,
+      attachments: parsedFiles.attachments,
     });
 
     revalidatePath("/whatsapp");
@@ -119,6 +131,9 @@ export async function sendWhatsAppReplyAction(
         ok: false,
         error: "Tomá el control del chat antes de responder manualmente.",
       };
+    }
+    if (msg.includes("supera el límite") || msg.includes("no permitido")) {
+      return { ok: false, error: msg };
     }
     return { ok: false, error: "No se pudo enviar el mensaje." };
   }

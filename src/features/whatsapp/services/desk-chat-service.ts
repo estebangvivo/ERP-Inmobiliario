@@ -1,5 +1,11 @@
 import { excludePlatformSuperadminFromUser } from "@/features/auth/lib/platform-admin";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
+import {
+  buildMediaBody,
+  deskMediaUrl,
+  mimeToOutboundKind,
+  validateAttachmentFile,
+} from "@/features/whatsapp/lib/media";
 import { prisma } from "@/lib/prisma";
 
 export async function listOrgAgentsForDesk(organizationId: string) {
@@ -189,7 +195,17 @@ export async function getDeskThread(
       },
       messages: {
         orderBy: { createdAt: "asc" },
-        include: { sender: { select: { id: true, name: true } } },
+        select: {
+          id: true,
+          body: true,
+          senderId: true,
+          createdAt: true,
+          messageType: true,
+          mediaMimeType: true,
+          mediaFileName: true,
+          mediaSizeBytes: true,
+          sender: { select: { id: true, name: true } },
+        },
       },
     },
   });
@@ -214,13 +230,22 @@ export async function getDeskThread(
           status: thread.relatedWhatsAppSession.status,
         }
       : null,
-    messages: thread.messages.map((m) => ({
-      id: m.id,
-      body: m.body,
-      senderId: m.senderId,
-      senderName: m.sender.name,
-      createdAt: m.createdAt.toISOString(),
-    })),
+    messages: thread.messages.map((m) => {
+      const hasMedia = Boolean(m.mediaSizeBytes && m.mediaSizeBytes > 0);
+      return {
+        id: m.id,
+        body: m.body,
+        senderId: m.senderId,
+        senderName: m.sender.name,
+        createdAt: m.createdAt.toISOString(),
+        messageType: m.messageType,
+        mediaUrl: hasMedia ? deskMediaUrl(m.id) : null,
+        mediaMimeType: m.mediaMimeType,
+        mediaFileName: m.mediaFileName,
+        mediaSizeBytes: m.mediaSizeBytes,
+        hasMedia,
+      };
+    }),
   };
 }
 
@@ -359,14 +384,22 @@ export async function createDeskThread(input: {
   return thread;
 }
 
+export type DeskOutboundAttachment = {
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+};
+
 export async function sendDeskMessage(input: {
   threadId: string;
   organizationId: string;
   senderId: string;
-  body: string;
+  body?: string;
+  attachments?: DeskOutboundAttachment[];
 }) {
-  const text = input.body.trim();
-  if (!text) throw new Error("EMPTY_MESSAGE");
+  const text = input.body?.trim() ?? "";
+  const attachments = input.attachments ?? [];
+  if (!text && attachments.length === 0) throw new Error("EMPTY_MESSAGE");
 
   const thread = await prisma.agentDeskThread.findFirst({
     where: {
@@ -378,13 +411,65 @@ export async function sendDeskMessage(input: {
   });
   if (!thread) throw new Error("THREAD_NOT_FOUND");
 
-  const message = await prisma.agentDeskMessage.create({
-    data: {
+  const createdIds: string[] = [];
+
+  if (attachments.length === 0) {
+    const message = await prisma.agentDeskMessage.create({
+      data: {
+        threadId: input.threadId,
+        senderId: input.senderId,
+        body: text,
+        messageType: "text",
+      },
+    });
+    createdIds.push(message.id);
+    await publishDeskMessageEvent({
+      organizationId: input.organizationId,
       threadId: input.threadId,
+      messageId: message.id,
       senderId: input.senderId,
       body: text,
-    },
-  });
+      title: thread.title,
+    });
+  } else {
+    for (let i = 0; i < attachments.length; i++) {
+      const file = attachments[i]!;
+      const validated = validateAttachmentFile({
+        name: file.fileName,
+        type: file.mimeType,
+        size: file.buffer.length,
+      });
+      if (!validated.ok) throw new Error(validated.error);
+      const kind = mimeToOutboundKind(file.mimeType);
+      const caption = i === 0 && text ? text : undefined;
+      const body = buildMediaBody({
+        type: kind,
+        caption,
+        fileName: file.fileName,
+      });
+      const message = await prisma.agentDeskMessage.create({
+        data: {
+          threadId: input.threadId,
+          senderId: input.senderId,
+          body,
+          messageType: kind,
+          mediaMimeType: file.mimeType,
+          mediaFileName: file.fileName,
+          mediaSizeBytes: file.buffer.length,
+          mediaData: new Uint8Array(file.buffer),
+        },
+      });
+      createdIds.push(message.id);
+      await publishDeskMessageEvent({
+        organizationId: input.organizationId,
+        threadId: input.threadId,
+        messageId: message.id,
+        senderId: input.senderId,
+        body,
+        title: thread.title,
+      });
+    }
+  }
 
   await prisma.$transaction([
     prisma.agentDeskThread.update({
@@ -397,14 +482,5 @@ export async function sendDeskMessage(input: {
     }),
   ]);
 
-  await publishDeskMessageEvent({
-    organizationId: input.organizationId,
-    threadId: input.threadId,
-    messageId: message.id,
-    senderId: input.senderId,
-    body: text,
-    title: thread.title,
-  });
-
-  return message;
+  return { ids: createdIds };
 }

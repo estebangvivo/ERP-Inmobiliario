@@ -1867,11 +1867,17 @@ model AgentDeskParticipant {
 }
 
 model AgentDeskMessage {
-  id        String   @id @default(cuid())
-  threadId  String
-  senderId  String
-  body      String
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  threadId       String
+  senderId       String
+  body           String
+  messageType    String   @default("text")
+  mediaMimeType  String?
+  mediaFileName  String?
+  mediaSizeBytes Int?
+  /// Bytes en DB: en Railway /uploads es efímero.
+  mediaData      Bytes?
+  createdAt      DateTime @default(now())
 
   thread AgentDeskThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
   sender User            @relation("AgentDeskMessageSender", fields: [senderId], references: [id], onDelete: Cascade)

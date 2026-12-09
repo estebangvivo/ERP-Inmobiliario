@@ -1,7 +1,16 @@
 import { revalidatePath } from "next/cache";
 import type { WhatsAppCredentials } from "@/features/whatsapp/lib/config";
 import { getOrganizationWhatsAppConfig } from "@/features/whatsapp/lib/config";
-import { sendWhatsAppText } from "@/features/whatsapp/lib/meta-client";
+import {
+  buildMediaBody,
+  validateAttachmentFile,
+  whatsappSendKindForMime,
+} from "@/features/whatsapp/lib/media";
+import {
+  sendWhatsAppMedia,
+  sendWhatsAppText,
+  uploadWhatsAppMedia,
+} from "@/features/whatsapp/lib/meta-client";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
 import { isUserWhatsAppEligible } from "@/features/whatsapp/services/agent-eligibility";
 import { recordOutboundAgentMessage } from "@/features/whatsapp/services/message-service";
@@ -202,15 +211,23 @@ export async function releaseChatSessionToBot(input: {
   return updated;
 }
 
+export type AgentOutboundAttachment = {
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+};
+
 export async function sendAgentWhatsAppMessage(input: {
   sessionId: string;
   organizationId: string;
   agentUserId: string;
-  body: string;
+  body?: string;
+  attachments?: AgentOutboundAttachment[];
   credentials?: WhatsAppCredentials | null;
 }) {
-  const text = input.body.trim();
-  if (!text) throw new Error("EMPTY_MESSAGE");
+  const text = input.body?.trim() ?? "";
+  const attachments = input.attachments ?? [];
+  if (!text && attachments.length === 0) throw new Error("EMPTY_MESSAGE");
 
   const session = await prisma.whatsAppChatSession.findFirst({
     where: { id: input.sessionId, organizationId: input.organizationId },
@@ -226,19 +243,70 @@ export async function sendAgentWhatsAppMessage(input: {
     (await getOrganizationWhatsAppConfig(input.organizationId));
   if (!credentials) throw new Error("WHATSAPP_NOT_CONFIGURED");
 
-  const waId = await sendWhatsAppText({
-    credentials,
-    toPhone: session.waContactPhone,
-    body: text,
-  });
+  let lastMessage = null;
 
-  const message = await recordOutboundAgentMessage({
-    sessionId: session.id,
-    organizationId: session.organizationId,
-    body: text,
-    sentByUserId: input.agentUserId,
-    waMessageId: waId,
-  });
+  if (attachments.length === 0 && text) {
+    const waId = await sendWhatsAppText({
+      credentials,
+      toPhone: session.waContactPhone,
+      body: text,
+    });
+    lastMessage = await recordOutboundAgentMessage({
+      sessionId: session.id,
+      organizationId: session.organizationId,
+      body: text,
+      sentByUserId: input.agentUserId,
+      waMessageId: waId,
+    });
+  } else {
+    for (let i = 0; i < attachments.length; i++) {
+      const file = attachments[i]!;
+      const validated = validateAttachmentFile({
+        name: file.fileName,
+        type: file.mimeType,
+        size: file.buffer.length,
+      });
+      if (!validated.ok) throw new Error(validated.error);
+
+      const sendKind = whatsappSendKindForMime(file.mimeType);
+      const mediaId = await uploadWhatsAppMedia({
+        credentials,
+        buffer: file.buffer,
+        mimeType: file.mimeType,
+        fileName: file.fileName,
+      });
+      const caption = i === 0 && text ? text : undefined;
+      const waId = await sendWhatsAppMedia({
+        credentials,
+        toPhone: session.waContactPhone,
+        kind: sendKind,
+        mediaId,
+        caption,
+        fileName: file.fileName,
+      });
+      const body = buildMediaBody({
+        type: sendKind,
+        caption,
+        fileName: file.fileName,
+      });
+      lastMessage = await recordOutboundAgentMessage({
+        sessionId: session.id,
+        organizationId: session.organizationId,
+        body,
+        sentByUserId: input.agentUserId,
+        waMessageId: waId,
+        messageType: sendKind,
+        mediaMetaId: mediaId,
+        mediaMimeType: file.mimeType,
+        mediaFileName: file.fileName,
+        mediaSizeBytes: file.buffer.length,
+        mediaData: file.buffer,
+      });
+    }
+
+    // Si solo había texto + adjuntos, el caption ya viajó en el primero.
+    // Si había texto y por algún motivo no hubo adjuntos válidos, ya se cubrió arriba.
+  }
 
   if (session.status === "WAITING_AGENT") {
     await updateSessionStatus(session.id, session.organizationId, {
@@ -249,5 +317,5 @@ export async function sendAgentWhatsAppMessage(input: {
   }
 
   revalidatePath("/whatsapp");
-  return message;
+  return lastMessage;
 }

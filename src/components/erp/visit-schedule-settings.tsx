@@ -279,9 +279,11 @@ export function VisitScheduleSettings({
           </div>
 
           <div className="space-y-2">
-            <Label>Días cerrados adicionales</Label>
+            <Label>Días no laborables</Label>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Puentes, vacaciones u otros feriados no inamovibles.
+              En estos días no se pueden coordinar visitas (portal ni agenda).
+              Sirve para puentes, vacaciones u otros cierres. También se pueden
+              marcar desde Agenda.
             </p>
             <div className="flex flex-wrap gap-2">
               <DateInput
@@ -315,7 +317,7 @@ export function VisitScheduleSettings({
               </ul>
             ) : (
               <p className="text-xs text-[var(--muted-foreground)]">
-                Sin cierres extra.
+                Sin días no laborables extra.
               </p>
             )}
           </div>

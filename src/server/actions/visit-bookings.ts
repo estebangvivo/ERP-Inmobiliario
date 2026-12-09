@@ -533,3 +533,53 @@ export async function updateVisitScheduleAction(
     message: `Agenda actualizada (${formatScheduleSummary(schedule)}).`,
   };
 }
+
+const closedDateSchema = z.object({
+  dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  closed: z.boolean(),
+});
+
+/** Marca o quita un día no laborable (cierre manual). Los feriados se gestionan en Visitas. */
+export async function toggleVisitClosedDateAction(
+  input: z.infer<typeof closedDateSchema>,
+): Promise<VisitActionResult> {
+  const session = await requireModule("consultas");
+  if (session.organizationRole !== "ADMIN") {
+    return {
+      ok: false,
+      error: "Solo un administrador puede marcar días no laborables.",
+    };
+  }
+
+  const parsed = closedDateSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Fecha inválida." };
+  }
+
+  const loaded = await loadOrgSchedule(session.organizationId);
+  if (!loaded) return { ok: false, error: "Organización no encontrada." };
+
+  const set = new Set(loaded.schedule.closedDates);
+  if (parsed.data.closed) set.add(parsed.data.dateKey);
+  else set.delete(parsed.data.dateKey);
+  const closedDates = [...set].sort();
+
+  await prisma.organization.update({
+    where: { id: session.organizationId },
+    data: { visitClosedDates: closedDates },
+  });
+
+  revalidatePath("/visitas");
+  revalidatePath("/agenda");
+  if (loaded.org.slug) {
+    revalidatePath(publicPropertiesPath(loaded.org.slug));
+    revalidatePath(`${publicPropertiesPath(loaded.org.slug)}/propiedades`);
+  }
+
+  return {
+    ok: true,
+    message: parsed.data.closed
+      ? `${formatDateOnly(parsed.data.dateKey)} marcado como no laborable.`
+      : `${formatDateOnly(parsed.data.dateKey)} vuelve a estar disponible para visitas.`,
+  };
+}

@@ -269,3 +269,87 @@ export async function downloadWhatsAppMedia(
     fileSize: arrayBuffer.byteLength,
   };
 }
+
+export async function uploadWhatsAppMedia(input: {
+  credentials: WhatsAppCredentials;
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+}): Promise<string> {
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", input.mimeType);
+  const bytes = new Uint8Array(input.buffer);
+  form.append(
+    "file",
+    new Blob([bytes], { type: input.mimeType }),
+    input.fileName || "file.bin",
+  );
+
+  const res = await fetch(
+    graphUrl(input.credentials, `${input.credentials.phoneNumberId}/media`),
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.credentials.accessToken}`,
+      },
+      body: form,
+      cache: "no-store",
+    },
+  );
+
+  const data = (await res.json().catch(() => ({}))) as {
+    id?: string;
+    error?: { message?: string };
+  };
+
+  if (!res.ok || !data.id) {
+    throw new WhatsAppApiError(
+      data.error?.message ?? `Error al subir media (${res.status})`,
+      res.status,
+      data,
+    );
+  }
+
+  return data.id;
+}
+
+export async function sendWhatsAppMedia(input: {
+  credentials: WhatsAppCredentials;
+  toPhone: string;
+  kind: "image" | "video" | "audio" | "document";
+  mediaId: string;
+  caption?: string;
+  fileName?: string;
+}): Promise<string | null> {
+  const candidates = phoneCandidates(input.toPhone);
+  let lastError: unknown;
+
+  for (const to of candidates) {
+    try {
+      const mediaObject: Record<string, string> = { id: input.mediaId };
+      if (input.caption && (input.kind === "image" || input.kind === "video" || input.kind === "document")) {
+        mediaObject.caption = input.caption.slice(0, 1024);
+      }
+      if (input.kind === "document" && input.fileName) {
+        mediaObject.filename = input.fileName.slice(0, 240);
+      }
+
+      const data = await postMessage(input.credentials, {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to,
+        type: input.kind,
+        [input.kind]: mediaObject,
+      });
+      return data.messages?.[0]?.id ?? null;
+    } catch (err) {
+      lastError = err;
+      console.warn("whatsapp send media failed for", to, err);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new WhatsAppApiError("No se pudo enviar el archivo de WhatsApp", 500);
+}

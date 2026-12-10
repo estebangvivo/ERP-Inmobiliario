@@ -7,6 +7,7 @@ import {
   listWhatsAppSessionsAction,
 } from "@/features/whatsapp/actions/inbox-actions";
 import { listWhatsAppEligibleAgents } from "@/features/whatsapp/services/agent-eligibility";
+import { listActiveOrgAreasForInbox } from "@/features/whatsapp/services/org-area-service";
 import { requireModule, requireStaff } from "@/lib/session";
 
 type SearchParams = Promise<{ session?: string }>;
@@ -29,22 +30,28 @@ export default async function WhatsAppInboxPage({
   const params = await searchParams;
   const selectedSessionId = params.session?.trim();
 
-  const [sessions, thread, eligibleAgents, configured] = await Promise.all([
-    listWhatsAppSessionsAction(),
-    selectedSessionId
-      ? getWhatsAppThreadAction(selectedSessionId)
-      : Promise.resolve(null),
-    loadEligibleAgents(session.organizationId),
-    isWhatsAppConfiguredForOrg(session.organizationId),
-  ]);
+  const [sessions, thread, eligibleAgents, configured, orgAreas] =
+    await Promise.all([
+      listWhatsAppSessionsAction(),
+      selectedSessionId
+        ? getWhatsAppThreadAction(selectedSessionId)
+        : Promise.resolve(null),
+      loadEligibleAgents(session.organizationId),
+      isWhatsAppConfiguredForOrg(session.organizationId),
+      listActiveOrgAreasForInbox(session.organizationId),
+    ]);
 
   const isAdmin = session.organizationRole === "ADMIN";
+  const areaSummary =
+    orgAreas.length > 0
+      ? orgAreas.map((a) => a.name).join(", ")
+      : "Ventas/Alquileres, Obras, Contratos y Caja";
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="WhatsApp"
-        description="Inbox por área: Ventas/Alquileres, Obras, Contratos y Caja."
+        description={`Inbox por área: ${areaSummary}.`}
         actions={
           <div className="flex flex-wrap gap-2">
             <Link
@@ -72,6 +79,7 @@ export default async function WhatsAppInboxPage({
         configured={configured}
         eligibleAgents={eligibleAgents}
         isAdmin={isAdmin}
+        orgAreas={orgAreas}
       />
     </div>
   );

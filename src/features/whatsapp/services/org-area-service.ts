@@ -54,6 +54,17 @@ export async function listActiveOrgAreasForMenu(
   return areas.map(toOrgAreaMatch);
 }
 
+/** Áreas activas para filtros del inbox (sin el tope de 10 de Meta). */
+export async function listActiveOrgAreasForInbox(
+  organizationId: string,
+): Promise<Array<{ id: string; name: string }>> {
+  return prisma.area.findMany({
+    where: { organizationId, isActive: true },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+}
+
 export async function getOrgAreaById(
   organizationId: string,
   areaId: string,

@@ -234,8 +234,14 @@ export async function sendAgentWhatsAppMessage(input: {
   });
   if (!session) throw new Error("SESSION_NOT_FOUND");
 
-  if (session.status === "BOT_ACTIVE") {
-    throw new Error("BOT_STILL_ACTIVE");
+  // Si el equipo escribe, toma posesión: el bot no debe volver a contestar
+  // hasta un “Devolver al bot” explícito (incluye chats iniciados por nosotros).
+  if (session.status !== "AGENT_HANDLED" || session.assignedAgentId !== input.agentUserId) {
+    await updateSessionStatus(session.id, session.organizationId, {
+      status: "AGENT_HANDLED",
+      assignedAgent: { connect: { id: input.agentUserId } },
+      botStep: "HUMAN_AGENT",
+    });
   }
 
   const credentials =
@@ -306,14 +312,6 @@ export async function sendAgentWhatsAppMessage(input: {
 
     // Si solo había texto + adjuntos, el caption ya viajó en el primero.
     // Si había texto y por algún motivo no hubo adjuntos válidos, ya se cubrió arriba.
-  }
-
-  if (session.status === "WAITING_AGENT") {
-    await updateSessionStatus(session.id, session.organizationId, {
-      status: "AGENT_HANDLED",
-      assignedAgent: { connect: { id: input.agentUserId } },
-      botStep: "HUMAN_AGENT",
-    });
   }
 
   revalidatePath("/whatsapp");

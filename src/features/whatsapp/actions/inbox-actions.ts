@@ -126,12 +126,6 @@ export async function sendWhatsAppReplyAction(
         error: "WhatsApp no está configurado (META_WA_TOKEN / PHONE_NUMBER_ID).",
       };
     }
-    if (msg === "BOT_STILL_ACTIVE") {
-      return {
-        ok: false,
-        error: "Tomá el control del chat antes de responder manualmente.",
-      };
-    }
     if (msg.includes("supera el límite") || msg.includes("no permitido")) {
       return { ok: false, error: msg };
     }

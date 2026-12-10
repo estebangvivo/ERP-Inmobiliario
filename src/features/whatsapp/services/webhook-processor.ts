@@ -14,102 +14,26 @@ import {
 import type { InboundWhatsAppMessage } from "@/features/whatsapp/lib/types";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
 import {
-  buildMediaBody,
   defaultMediaFileName,
-  extractMediaFromWebhookMessage,
   isWhatsAppMediaType,
 } from "@/features/whatsapp/lib/media";
+import { humanAgentOwnsConversation } from "@/features/whatsapp/lib/agent-ownership";
+import {
+  extractInboundMessages,
+  extractMessageEchoes,
+  type MetaWebhookPayload,
+  type OutboundEchoMessage,
+} from "@/features/whatsapp/lib/webhook-parse";
 import { reopenClosedSessionToBot } from "@/features/whatsapp/services/handoff-service";
 import {
   recordInboundCustomerMessage,
+  recordOutboundAgentMessage,
   recordOutboundBotMessage,
 } from "@/features/whatsapp/services/message-service";
-import { getOrCreateChatSession } from "@/features/whatsapp/services/session-service";
-
-type MetaWebhookPayload = {
-  object?: string;
-  entry?: Array<{
-    changes?: Array<{
-      value?: {
-        metadata?: { phone_number_id?: string };
-        contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
-        messages?: Array<Record<string, unknown> & {
-          id: string;
-          from: string;
-          timestamp: string;
-          type: string;
-          text?: { body?: string };
-          interactive?: {
-            type?: string;
-            button_reply?: { id?: string; title?: string };
-            list_reply?: { id?: string; title?: string };
-          };
-          button?: { text?: string; payload?: string };
-        }>;
-        statuses?: unknown[];
-      };
-    }>;
-  }>;
-};
-
-function extractInboundMessages(payload: MetaWebhookPayload): InboundWhatsAppMessage[] {
-  const result: InboundWhatsAppMessage[] = [];
-  if (payload.object !== "whatsapp_business_account") return result;
-
-  for (const entry of payload.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      const value = change.value;
-      if (!value?.messages?.length) continue;
-      const phoneNumberId = value.metadata?.phone_number_id ?? "";
-      const contactName = value.contacts?.[0]?.profile?.name;
-
-      for (const msg of value.messages) {
-        let body = "";
-        let interactiveId: string | undefined;
-        const type = msg.type;
-        const media = extractMediaFromWebhookMessage(type, msg);
-
-        if (type === "text" && msg.text?.body) {
-          body = msg.text.body;
-        } else if (type === "interactive") {
-          if (msg.interactive?.button_reply) {
-            body = msg.interactive.button_reply.title ?? "";
-            interactiveId = msg.interactive.button_reply.id;
-          } else if (msg.interactive?.list_reply) {
-            body = msg.interactive.list_reply.title ?? "";
-            interactiveId = msg.interactive.list_reply.id;
-          }
-        } else if (type === "button" && msg.button) {
-          body = msg.button.text ?? msg.button.payload ?? "";
-          interactiveId = msg.button.payload;
-        } else if (media) {
-          body = buildMediaBody({
-            type,
-            caption: media.caption,
-            fileName: media.fileName,
-            voice: media.voice,
-          });
-        } else {
-          body = `[${type}]`;
-        }
-
-        result.push({
-          waMessageId: msg.id,
-          fromPhone: msg.from,
-          contactName,
-          phoneNumberId,
-          body,
-          messageType: type,
-          interactiveId,
-          media,
-          raw: msg,
-        });
-      }
-    }
-  }
-
-  return result;
-}
+import {
+  getOrCreateChatSession,
+  updateSessionStatus,
+} from "@/features/whatsapp/services/session-service";
 
 function isGreetingOrMenu(body: string): boolean {
   const t = body.trim().toLowerCase();
@@ -183,6 +107,100 @@ async function sendLastResortBotHello(
   });
 }
 
+/**
+ * Último saliente de agente (inbox o celular/WhatsApp Web) vs bot.
+ * Incluye ecos sin sentByUserId: el celular no identifica qué usuario escribió.
+ */
+async function loadOutboundOwnershipTimestamps(sessionId: string) {
+  const [lastHuman, lastBot] = await Promise.all([
+    prisma.whatsAppMessage.findFirst({
+      where: {
+        sessionId,
+        direction: "OUTBOUND",
+        senderType: "AGENT",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true, sentByUserId: true },
+    }),
+    prisma.whatsAppMessage.findFirst({
+      where: {
+        sessionId,
+        direction: "OUTBOUND",
+        senderType: "BOT",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+  ]);
+  return {
+    lastHumanAgentAt: lastHuman?.createdAt ?? null,
+    lastHumanAgentId: lastHuman?.sentByUserId ?? null,
+    lastBotAt: lastBot?.createdAt ?? null,
+  };
+}
+
+/** Eco del celular/WhatsApp Web: guardar como saliente humano y tomar posesión. */
+async function handleMessageEcho(
+  echo: OutboundEchoMessage,
+  credentials: WhatsAppCredentials,
+  organizationId: string,
+) {
+  const existing = await prisma.whatsAppMessage.findUnique({
+    where: { waMessageId: echo.waMessageId },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  const session = await getOrCreateChatSession({
+    organizationId,
+    waContactPhone: echo.toPhone,
+    waContactName: echo.contactName,
+  });
+
+  const mediaFields = await downloadAndAttachMedia(
+    {
+      waMessageId: echo.waMessageId,
+      fromPhone: echo.toPhone,
+      contactName: echo.contactName,
+      phoneNumberId: echo.phoneNumberId,
+      body: echo.body,
+      messageType: echo.messageType,
+      media: echo.media ?? undefined,
+      raw: echo.raw,
+    },
+    credentials,
+  );
+
+  try {
+    await recordOutboundAgentMessage({
+      sessionId: session.id,
+      organizationId,
+      body: echo.body,
+      sentByUserId: null,
+      waMessageId: echo.waMessageId,
+      messageType: echo.messageType,
+      mediaMetaId: mediaFields.mediaMetaId,
+      mediaMimeType: mediaFields.mediaMimeType,
+      mediaFileName: mediaFields.mediaFileName,
+      mediaSizeBytes: mediaFields.mediaSizeBytes,
+      mediaData: mediaFields.mediaData,
+    });
+  } catch (err) {
+    const raced = await prisma.whatsAppMessage.findUnique({
+      where: { waMessageId: echo.waMessageId },
+      select: { id: true },
+    });
+    if (raced) return;
+    throw err;
+  }
+
+  // Quien escribe desde el celular toma el chat: el bot no debe contestar.
+  await updateSessionStatus(session.id, organizationId, {
+    status: "AGENT_HANDLED",
+    botStep: "HUMAN_AGENT",
+  });
+}
+
 async function downloadAndAttachMedia(
   inbound: InboundWhatsAppMessage,
   credentials: WhatsAppCredentials,
@@ -252,7 +270,7 @@ async function handleInboundMessage(
 
   const mediaFields = await downloadAndAttachMedia(inbound, credentials);
 
-  await recordInboundCustomerMessage({
+  const recorded = await recordInboundCustomerMessage({
     sessionId: created.id,
     organizationId,
     waMessageId: inbound.waMessageId,
@@ -261,6 +279,11 @@ async function handleInboundMessage(
     rawPayload: inbound.raw,
     ...mediaFields,
   });
+
+  // Reintento de Meta: no volver a correr el bot (evita menús duplicados).
+  if (!recorded.isNew) {
+    return;
+  }
 
   await markWhatsAppMessageRead(credentials, inbound.waMessageId);
 
@@ -278,6 +301,43 @@ async function handleInboundMessage(
       payload: { status: session.status },
     });
     return;
+  }
+
+  // Si el equipo fue el último en hablar (chat iniciado o retomado por nosotros),
+  // el bot no debe contestar aunque el status haya quedado BOT_ACTIVE por error.
+  // CLOSED sí puede reabrir el bot (el cierre avisa que escriban de nuevo).
+  if (session.status === "BOT_ACTIVE" || session.status === "WAITING_AGENT") {
+    const ownership = await loadOutboundOwnershipTimestamps(session.id);
+    if (
+      humanAgentOwnsConversation({
+        lastHumanAgentAt: ownership.lastHumanAgentAt,
+        lastBotAt: ownership.lastBotAt,
+      })
+    ) {
+      const agentId = ownership.lastHumanAgentId;
+      try {
+        session = await updateSessionStatus(session.id, organizationId, {
+          status: "AGENT_HANDLED",
+          botStep: "HUMAN_AGENT",
+          ...(agentId
+            ? { assignedAgent: { connect: { id: agentId } } }
+            : {}),
+        });
+      } catch (claimErr) {
+        console.error(
+          "whatsapp claim human-owned session failed",
+          session.id,
+          claimErr,
+        );
+      }
+      publishWhatsAppInboxEvent({
+        type: "session.updated",
+        organizationId,
+        sessionId: session.id,
+        payload: { status: "AGENT_HANDLED" },
+      });
+      return;
+    }
   }
 
   try {
@@ -450,7 +510,32 @@ export async function processWhatsAppWebhookPayload(
   payload: MetaWebhookPayload,
 ): Promise<{ processed: number }> {
   const inboundMessages = extractInboundMessages(payload);
+  const messageEchoes = extractMessageEchoes(payload);
   let processed = 0;
+
+  for (const echo of messageEchoes) {
+    const resolved = await resolveOrganizationForPhoneNumberId(
+      echo.phoneNumberId,
+    );
+    if (!resolved) {
+      console.warn(
+        "whatsapp webhook: org not resolved for echo phone_number_id",
+        echo.phoneNumberId,
+      );
+      continue;
+    }
+
+    try {
+      await handleMessageEcho(
+        echo,
+        resolved.credentials,
+        resolved.organizationId,
+      );
+      processed += 1;
+    } catch (err) {
+      console.error("whatsapp message echo", echo.waMessageId, err);
+    }
+  }
 
   for (const inbound of inboundMessages) {
     const resolved = await resolveOrganizationForPhoneNumberId(

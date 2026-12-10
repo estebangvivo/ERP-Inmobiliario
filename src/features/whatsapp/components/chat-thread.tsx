@@ -113,15 +113,13 @@ export function ChatThread({
     });
   }
 
-  const isMine =
-    session.status === "AGENT_HANDLED" &&
-    session.assignedAgentId === currentUserId;
+  // Si el equipo escribe, el envío toma posesión (también con bot activo o cerrado).
+  // Solo se bloquea si otro agente ya tiene el chat.
   const replyDisabled =
     !canReply ||
-    session.status === "BOT_ACTIVE" ||
-    session.status === "CLOSED" ||
-    (session.status === "WAITING_AGENT" && !isMine) ||
-    (session.status === "AGENT_HANDLED" && !isMine);
+    (session.status === "AGENT_HANDLED" &&
+      Boolean(session.assignedAgentId) &&
+      session.assignedAgentId !== currentUserId);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)]">
@@ -262,14 +260,10 @@ export function ChatThread({
         pending={pending}
         placeholder={
           replyDisabled
-            ? session.status === "BOT_ACTIVE"
-              ? "El bot está atendiendo esta conversación"
-              : session.status === "CLOSED"
-                ? "Conversación cerrada — el cliente puede escribir para reabrir"
-                : session.status === "WAITING_AGENT"
-                  ? "Tomá el control para responder"
-                  : "Solo el agente asignado puede responder"
-            : "Escribí un mensaje…"
+            ? "Solo el agente asignado puede responder"
+            : session.status === "BOT_ACTIVE"
+              ? "Escribí para tomar el chat (el bot deja de contestar)…"
+              : "Escribí un mensaje…"
         }
         onSubmit={handleSubmit}
       />

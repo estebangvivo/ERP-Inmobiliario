@@ -40,6 +40,7 @@ export function WhatsAppInbox({
   configured,
   eligibleAgents = [],
   isAdmin = false,
+  orgAreas = [],
 }: {
   sessions: SessionListItem[];
   thread: ThreadData | null;
@@ -48,6 +49,7 @@ export function WhatsAppInbox({
   configured: boolean;
   eligibleAgents?: EligibleWhatsAppAgent[];
   isAdmin?: boolean;
+  orgAreas?: Array<{ id: string; name: string }>;
 }) {
   const router = useRouter();
   const showThreadOnMobile = Boolean(selectedSessionId && thread);
@@ -98,6 +100,7 @@ export function WhatsAppInbox({
               currentUserId={currentUserId}
               eligibleAgents={eligibleAgents}
               isAdmin={isAdmin}
+              orgAreas={orgAreas}
             />
           </div>
         </div>

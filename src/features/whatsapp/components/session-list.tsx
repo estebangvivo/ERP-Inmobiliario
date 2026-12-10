@@ -31,6 +31,12 @@ function normalizeSearch(value: string): string {
     .toLowerCase();
 }
 
+function sessionAreaLabel(s: SessionListItem): string {
+  if (s.botPayload?.orgAreaName?.trim()) return s.botPayload.orgAreaName.trim();
+  if (s.requestedArea) return WHATSAPP_AGENT_AREA_LABELS[s.requestedArea];
+  return "";
+}
+
 function matchesSessionQuery(s: SessionListItem, query: string): boolean {
   if (!query) return true;
   const haystack = normalizeSearch(
@@ -39,7 +45,7 @@ function matchesSessionQuery(s: SessionListItem, query: string): boolean {
       s.waContactPhone,
       s.lastMessagePreview ?? "",
       s.assignedAgentName ?? "",
-      s.requestedArea ? WHATSAPP_AGENT_AREA_LABELS[s.requestedArea] : "",
+      sessionAreaLabel(s),
       s.botPayload?.areaNote ?? "",
       s.botPayload?.zone ?? "",
     ].join(" "),
@@ -86,12 +92,15 @@ export function SessionList({
   currentUserId,
   eligibleAgents = [],
   isAdmin = false,
+  orgAreas = [],
 }: {
   sessions: SessionListItem[];
   selectedId?: string;
   currentUserId: string;
   eligibleAgents?: EligibleWhatsAppAgent[];
   isAdmin?: boolean;
+  /** Áreas del ABM de la org (filtro del inbox). */
+  orgAreas?: Array<{ id: string; name: string }>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -100,11 +109,28 @@ export function SessionList({
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [areaFilter, setAreaFilter] = useState<string>("");
 
+  const areaFilterOptions = useMemo(() => {
+    if (orgAreas.length > 0) {
+      return orgAreas.map((a) => ({ value: `org:${a.id}`, label: a.name }));
+    }
+    return WHATSAPP_AGENT_AREAS.map((area) => ({
+      value: area,
+      label: WHATSAPP_AGENT_AREA_LABELS[area],
+    }));
+  }, [orgAreas]);
+
   const filtered = useMemo(() => {
     const normalized = normalizeSearch(deferredQuery);
     return sessions.filter((s) => {
       if (statusFilter && s.status !== statusFilter) return false;
-      if (areaFilter && s.requestedArea !== areaFilter) return false;
+      if (areaFilter) {
+        if (areaFilter.startsWith("org:")) {
+          const orgId = areaFilter.slice(4);
+          if (s.botPayload?.orgAreaId !== orgId) return false;
+        } else if (s.requestedArea !== areaFilter) {
+          return false;
+        }
+      }
       return matchesSessionQuery(s, normalized);
     });
   }, [sessions, statusFilter, areaFilter, deferredQuery]);
@@ -171,9 +197,9 @@ export function SessionList({
             className="h-8 w-auto min-w-[120px] text-xs"
           >
             <option value="">Todas las áreas</option>
-            {WHATSAPP_AGENT_AREAS.map((area) => (
-              <option key={area} value={area}>
-                {WHATSAPP_AGENT_AREA_LABELS[area]}
+            {areaFilterOptions.map((area) => (
+              <option key={area.value} value={area.value}>
+                {area.label}
               </option>
             ))}
           </Select>
@@ -217,9 +243,9 @@ export function SessionList({
                       >
                         {WHATSAPP_CHAT_STATUS_LABELS[s.status]}
                       </Badge>
-                      {s.requestedArea ? (
+                      {sessionAreaLabel(s) ? (
                         <Badge variant="secondary" className="text-[10px]">
-                          {WHATSAPP_AGENT_AREA_LABELS[s.requestedArea]}
+                          {sessionAreaLabel(s)}
                         </Badge>
                       ) : null}
                     </div>

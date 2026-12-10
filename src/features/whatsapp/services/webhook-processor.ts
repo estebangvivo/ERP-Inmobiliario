@@ -19,12 +19,16 @@ import {
   extractMediaFromWebhookMessage,
   isWhatsAppMediaType,
 } from "@/features/whatsapp/lib/media";
+import { humanAgentOwnsConversation } from "@/features/whatsapp/lib/agent-ownership";
 import { reopenClosedSessionToBot } from "@/features/whatsapp/services/handoff-service";
 import {
   recordInboundCustomerMessage,
   recordOutboundBotMessage,
 } from "@/features/whatsapp/services/message-service";
-import { getOrCreateChatSession } from "@/features/whatsapp/services/session-service";
+import {
+  getOrCreateChatSession,
+  updateSessionStatus,
+} from "@/features/whatsapp/services/session-service";
 
 type MetaWebhookPayload = {
   object?: string;
@@ -183,6 +187,36 @@ async function sendLastResortBotHello(
   });
 }
 
+/** Último mensaje saliente de agente (con usuario) vs bot. */
+async function loadOutboundOwnershipTimestamps(sessionId: string) {
+  const [lastHuman, lastBot] = await Promise.all([
+    prisma.whatsAppMessage.findFirst({
+      where: {
+        sessionId,
+        direction: "OUTBOUND",
+        senderType: "AGENT",
+        sentByUserId: { not: null },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true, sentByUserId: true },
+    }),
+    prisma.whatsAppMessage.findFirst({
+      where: {
+        sessionId,
+        direction: "OUTBOUND",
+        senderType: "BOT",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+  ]);
+  return {
+    lastHumanAgentAt: lastHuman?.createdAt ?? null,
+    lastHumanAgentId: lastHuman?.sentByUserId ?? null,
+    lastBotAt: lastBot?.createdAt ?? null,
+  };
+}
+
 async function downloadAndAttachMedia(
   inbound: InboundWhatsAppMessage,
   credentials: WhatsAppCredentials,
@@ -252,7 +286,7 @@ async function handleInboundMessage(
 
   const mediaFields = await downloadAndAttachMedia(inbound, credentials);
 
-  await recordInboundCustomerMessage({
+  const recorded = await recordInboundCustomerMessage({
     sessionId: created.id,
     organizationId,
     waMessageId: inbound.waMessageId,
@@ -261,6 +295,11 @@ async function handleInboundMessage(
     rawPayload: inbound.raw,
     ...mediaFields,
   });
+
+  // Reintento de Meta: no volver a correr el bot (evita menús duplicados).
+  if (!recorded.isNew) {
+    return;
+  }
 
   await markWhatsAppMessageRead(credentials, inbound.waMessageId);
 
@@ -278,6 +317,43 @@ async function handleInboundMessage(
       payload: { status: session.status },
     });
     return;
+  }
+
+  // Si el equipo fue el último en hablar (chat iniciado o retomado por nosotros),
+  // el bot no debe contestar aunque el status haya quedado BOT_ACTIVE por error.
+  // CLOSED sí puede reabrir el bot (el cierre avisa que escriban de nuevo).
+  if (session.status === "BOT_ACTIVE" || session.status === "WAITING_AGENT") {
+    const ownership = await loadOutboundOwnershipTimestamps(session.id);
+    if (
+      humanAgentOwnsConversation({
+        lastHumanAgentAt: ownership.lastHumanAgentAt,
+        lastBotAt: ownership.lastBotAt,
+      })
+    ) {
+      const agentId = ownership.lastHumanAgentId;
+      try {
+        session = await updateSessionStatus(session.id, organizationId, {
+          status: "AGENT_HANDLED",
+          botStep: "HUMAN_AGENT",
+          ...(agentId
+            ? { assignedAgent: { connect: { id: agentId } } }
+            : {}),
+        });
+      } catch (claimErr) {
+        console.error(
+          "whatsapp claim human-owned session failed",
+          session.id,
+          claimErr,
+        );
+      }
+      publishWhatsAppInboxEvent({
+        type: "session.updated",
+        organizationId,
+        sessionId: session.id,
+        payload: { status: "AGENT_HANDLED" },
+      });
+      return;
+    }
   }
 
   try {

@@ -18,32 +18,43 @@ export async function recordInboundCustomerMessage(input: {
   mediaFileName?: string | null;
   mediaSizeBytes?: number | null;
   mediaData?: Buffer | null;
-}) {
+}): Promise<{ id: string; isNew: boolean }> {
   const existing = await prisma.whatsAppMessage.findUnique({
     where: { waMessageId: input.waMessageId },
     select: { id: true },
   });
-  if (existing) return existing;
+  if (existing) return { id: existing.id, isNew: false };
 
-  const message = await prisma.whatsAppMessage.create({
-    data: {
-      sessionId: input.sessionId,
-      organizationId: input.organizationId,
-      waMessageId: input.waMessageId,
-      direction: "INBOUND",
-      senderType: "CUSTOMER",
-      body: input.body,
-      messageType: input.messageType,
-      rawPayload: input.rawPayload as object | undefined,
-      mediaMetaId: input.mediaMetaId ?? null,
-      mediaMimeType: input.mediaMimeType ?? null,
-      mediaFileName: input.mediaFileName ?? null,
-      mediaSizeBytes: input.mediaSizeBytes ?? null,
-      mediaData: input.mediaData
-        ? new Uint8Array(input.mediaData)
-        : null,
-    },
-  });
+  let message;
+  try {
+    message = await prisma.whatsAppMessage.create({
+      data: {
+        sessionId: input.sessionId,
+        organizationId: input.organizationId,
+        waMessageId: input.waMessageId,
+        direction: "INBOUND",
+        senderType: "CUSTOMER",
+        body: input.body,
+        messageType: input.messageType,
+        rawPayload: input.rawPayload as object | undefined,
+        mediaMetaId: input.mediaMetaId ?? null,
+        mediaMimeType: input.mediaMimeType ?? null,
+        mediaFileName: input.mediaFileName ?? null,
+        mediaSizeBytes: input.mediaSizeBytes ?? null,
+        mediaData: input.mediaData
+          ? new Uint8Array(input.mediaData)
+          : null,
+      },
+    });
+  } catch (err) {
+    // Carrera entre reintentos de Meta: otro worker ya insertó el mismo waMessageId.
+    const raced = await prisma.whatsAppMessage.findUnique({
+      where: { waMessageId: input.waMessageId },
+      select: { id: true },
+    });
+    if (raced) return { id: raced.id, isNew: false };
+    throw err;
+  }
 
   const session = await prisma.whatsAppChatSession.update({
     where: { id: input.sessionId },
@@ -77,7 +88,7 @@ export async function recordInboundCustomerMessage(input: {
     },
   });
 
-  return message;
+  return { id: message.id, isNew: true };
 }
 
 export async function recordOutboundBotMessage(input: {

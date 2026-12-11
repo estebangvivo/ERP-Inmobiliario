@@ -11,6 +11,28 @@ export class WhatsAppApiError extends Error {
   }
 }
 
+function metaErrorMessage(
+  data: unknown,
+  fallback: string,
+): string {
+  const err = (data as { error?: Record<string, unknown> } | null)?.error;
+  if (!err || typeof err !== "object") return fallback;
+  const userMsg =
+    typeof err.error_user_msg === "string" ? err.error_user_msg.trim() : "";
+  const userTitle =
+    typeof err.error_user_title === "string"
+      ? err.error_user_title.trim()
+      : "";
+  const message = typeof err.message === "string" ? err.message.trim() : "";
+  const code = err.code != null ? ` (#${err.code})` : "";
+  const sub =
+    err.error_subcode != null ? ` [${err.error_subcode}]` : "";
+  if (userMsg && userTitle) return `${userTitle}: ${userMsg}${code}${sub}`;
+  if (userMsg) return `${userMsg}${code}${sub}`;
+  if (message) return `${message}${code}${sub}`;
+  return fallback;
+}
+
 type SendTextInput = {
   credentials: WhatsAppCredentials;
   toPhone: string;
@@ -53,7 +75,7 @@ async function postMessage(
 
   if (!res.ok) {
     throw new WhatsAppApiError(
-      data.error?.message ?? `WhatsApp API error ${res.status}`,
+      metaErrorMessage(data, `WhatsApp API error ${res.status}`),
       res.status,
       data,
     );
@@ -356,7 +378,10 @@ export async function sendWhatsAppMedia(input: {
 
 async function resolveMetaAppId(
   credentials: WhatsAppCredentials,
+  overrideAppId?: string | null,
 ): Promise<string> {
+  const fromOverride = overrideAppId?.trim();
+  if (fromOverride) return fromOverride;
   const fromEnv = process.env.META_APP_ID?.trim();
   if (fromEnv) return fromEnv;
 
@@ -375,8 +400,10 @@ async function resolveMetaAppId(
   const appId = data.data?.app_id?.trim();
   if (!res.ok || !appId) {
     throw new WhatsAppApiError(
-      data.error?.message ??
-        "No se pudo resolver META_APP_ID para subir la foto de perfil.",
+      metaErrorMessage(
+        data,
+        "No se pudo resolver el App ID de Meta. Pegá el App ID (Meta Developers → Configuración → Básico) en el formulario o en META_APP_ID.",
+      ),
       res.status || 500,
       data,
     );
@@ -384,23 +411,26 @@ async function resolveMetaAppId(
   return appId;
 }
 
-/** Sube un PNG/JPEG y devuelve el handle para profile_picture_handle. */
+/** Sube un JPEG y devuelve el handle para profile_picture_handle. */
 export async function uploadWhatsAppProfilePictureHandle(input: {
   credentials: WhatsAppCredentials;
   buffer: Buffer;
-  mimeType: "image/png" | "image/jpeg";
-  fileName: string;
+  mimeType?: "image/jpeg";
+  fileName?: string;
+  metaAppId?: string | null;
 }): Promise<string> {
-  const appId = await resolveMetaAppId(input.credentials);
+  const mimeType = input.mimeType ?? "image/jpeg";
+  const fileName = input.fileName ?? "profile.jpg";
+  const appId = await resolveMetaAppId(input.credentials, input.metaAppId);
   const sessionUrl = new URL(
     `https://graph.facebook.com/${input.credentials.graphApiVersion}/${appId}/uploads`,
   );
-  sessionUrl.searchParams.set("file_name", input.fileName);
+  sessionUrl.searchParams.set("file_name", fileName);
   sessionUrl.searchParams.set("file_length", String(input.buffer.byteLength));
-  sessionUrl.searchParams.set("file_type", input.mimeType);
+  sessionUrl.searchParams.set("file_type", mimeType);
   sessionUrl.searchParams.set("access_token", input.credentials.accessToken);
 
-  const sessionRes = await fetch(sessionUrl, {
+  const sessionRes = await fetch(sessionUrl.toString(), {
     method: "POST",
     cache: "no-store",
   });
@@ -410,34 +440,40 @@ export async function uploadWhatsAppProfilePictureHandle(input: {
   };
   if (!sessionRes.ok || !sessionData.id) {
     throw new WhatsAppApiError(
-      sessionData.error?.message ??
+      metaErrorMessage(
+        sessionData,
         `No se pudo abrir la sesión de upload (${sessionRes.status})`,
+      ),
       sessionRes.status,
       sessionData,
     );
   }
 
-  const uploadRes = await fetch(
+  // encodeURI conserva "?" del sig=; no usar encodeURIComponent sobre el id completo.
+  const uploadUrl = encodeURI(
     `https://graph.facebook.com/${input.credentials.graphApiVersion}/${sessionData.id}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `OAuth ${input.credentials.accessToken}`,
-        file_offset: "0",
-        "Content-Type": input.mimeType,
-      },
-      body: new Uint8Array(input.buffer),
-      cache: "no-store",
-    },
   );
+
+  const uploadRes = await fetch(uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `OAuth ${input.credentials.accessToken}`,
+      file_offset: "0",
+    },
+    // Bytes crudos: Content-Type image/* rompe el handle en varios casos.
+    body: new Uint8Array(input.buffer),
+    cache: "no-store",
+  });
   const uploadData = (await uploadRes.json().catch(() => ({}))) as {
     h?: string;
     error?: { message?: string };
   };
   if (!uploadRes.ok || !uploadData.h) {
     throw new WhatsAppApiError(
-      uploadData.error?.message ??
+      metaErrorMessage(
+        uploadData,
         `No se pudo subir la foto de perfil (${uploadRes.status})`,
+      ),
       uploadRes.status,
       uploadData,
     );
@@ -473,8 +509,10 @@ export async function updateWhatsAppBusinessProfilePicture(input: {
   };
   if (!res.ok || data.success === false) {
     throw new WhatsAppApiError(
-      data.error?.message ??
+      metaErrorMessage(
+        data,
         `No se pudo actualizar la foto de perfil (${res.status})`,
+      ),
       res.status,
       data,
     );
@@ -509,8 +547,10 @@ export async function requestWhatsAppDisplayName(input: {
   };
   if (!res.ok || data.success === false) {
     throw new WhatsAppApiError(
-      data.error?.message ??
+      metaErrorMessage(
+        data,
         `No se pudo solicitar el cambio de nombre (${res.status})`,
+      ),
       res.status,
       data,
     );
@@ -546,8 +586,10 @@ export async function getWhatsAppDisplayNameStatus(
   };
   if (!res.ok) {
     throw new WhatsAppApiError(
-      data.error?.message ??
+      metaErrorMessage(
+        data,
         `No se pudo consultar el estado del nombre (${res.status})`,
+      ),
       res.status,
       data,
     );

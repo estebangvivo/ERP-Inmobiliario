@@ -21,8 +21,11 @@ export function isBotMenuBody(body: string): boolean {
   return (
     t.includes("responde con el numero") ||
     t.includes("con que area te podemos ayudar") ||
+    t.includes("en que podemos ayudarte hoy") ||
+    t.includes("bienvenida a:") ||
     t.includes("ver opciones") ||
-    (t.includes("soy el asistente") && t.includes("area"))
+    (t.includes("asistente de la inmobiliaria") &&
+      (t.includes("area") || t.includes("opcion")))
   );
 }
 

@@ -11,7 +11,10 @@ import {
   sendWhatsAppText,
   uploadWhatsAppMedia,
 } from "@/features/whatsapp/lib/meta-client";
+import { WHATSAPP_AGENT_AREA_LABELS } from "@/features/whatsapp/lib/areas";
+import { buildAgentTakeoverMessage } from "@/features/whatsapp/lib/bot-copy";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
+import { parseBotPayload } from "@/features/whatsapp/lib/lead-sync";
 import { isUserWhatsAppEligible } from "@/features/whatsapp/services/agent-eligibility";
 import { recordOutboundAgentMessage } from "@/features/whatsapp/services/message-service";
 import { updateSessionStatus } from "@/features/whatsapp/services/session-service";
@@ -63,19 +66,36 @@ export async function assignAgentToChatSession(input: {
 
   const credentials = await getOrganizationWhatsAppConfig(input.organizationId);
   if (input.notifyCustomer && credentials) {
-    const agent = await prisma.user.findUnique({
-      where: { id: input.agentUserId },
-      select: { name: true },
+    const [agent, org] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: input.agentUserId },
+        select: { name: true },
+      }),
+      prisma.organization.findUnique({
+        where: { id: input.organizationId },
+        select: { name: true },
+      }),
+    ]);
+    const payload = parseBotPayload(session.botPayload);
+    const areaName =
+      payload.orgAreaName?.trim() ||
+      (session.requestedArea
+        ? WHATSAPP_AGENT_AREA_LABELS[session.requestedArea]
+        : null);
+    const body = buildAgentTakeoverMessage({
+      agentName: agent?.name ?? "un asesor",
+      areaName,
+      orgName: org?.name?.trim() || "la inmobiliaria",
     });
     const waId = await sendWhatsAppText({
       credentials,
       toPhone: session.waContactPhone,
-      body: `Te atiende ${agent?.name ?? "un asesor"} de la inmobiliaria. ¿En qué podemos ayudarte?`,
+      body,
     });
     await recordOutboundAgentMessage({
       sessionId: session.id,
       organizationId: session.organizationId,
-      body: `Te atiende ${agent?.name ?? "un asesor"} de la inmobiliaria.`,
+      body,
       sentByUserId: input.agentUserId,
       waMessageId: waId,
     });

@@ -34,9 +34,9 @@ import {
   ORG_BRAND_LEGAL_NAME,
   ORG_BRAND_NAME,
   WHATSAPP_DISPLAY_NAME,
+  WHATSAPP_PROFILE_IMAGE_PUBLIC_PATH,
 } from "@/features/whatsapp/lib/profile-brand";
 import type { WhatsAppRoutingMode } from "@prisma/client";
-import Image from "next/image";
 
 function ConnectionStatus({ org }: { org: WhatsAppOrgConfig }) {
   const steps = [
@@ -123,6 +123,11 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSaved, setProfileSaved] = useState<string | null>(null);
+  const [profileFile, setProfileFile] = useState<File | null>(null);
+  const [profilePreview, setProfilePreview] = useState(
+    WHATSAPP_PROFILE_IMAGE_PUBLIC_PATH,
+  );
+  const [metaAppId, setMetaAppId] = useState("");
 
   const [accessToken, setAccessToken] = useState("");
   const [verifyToken, setVerifyToken] = useState("");
@@ -158,16 +163,28 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
     });
   }
 
+  function onProfileFileChange(file: File | null) {
+    setProfileFile(file);
+    if (!file) {
+      setProfilePreview(WHATSAPP_PROFILE_IMAGE_PUBLIC_PATH);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setProfilePreview(url);
+  }
+
   function syncProfile() {
     setProfileError(null);
     setProfileSaved(null);
     startProfileTransition(async () => {
-      const result = await syncWhatsAppBusinessProfileAction({
-        updatePicture: true,
-        requestDisplayName: true,
-        updateOrgBrand: true,
-        displayName: WHATSAPP_DISPLAY_NAME,
-      });
+      const form = new FormData();
+      form.set("updatePicture", "true");
+      form.set("requestDisplayName", "true");
+      form.set("updateOrgBrand", "true");
+      form.set("displayName", WHATSAPP_DISPLAY_NAME);
+      if (metaAppId.trim()) form.set("metaAppId", metaAppId.trim());
+      if (profileFile) form.set("image", profileFile);
+      const result = await syncWhatsAppBusinessProfileAction(form);
       if (!result.ok) {
         setProfileError(result.error ?? "No se pudo sincronizar el perfil.");
         return;
@@ -327,18 +344,17 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
         <CardContent className="space-y-4">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
             <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-full border border-[var(--border)] bg-[var(--muted)]">
-              <Image
-                src="/whatsapp/poblar-asistente-profile.png"
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={profilePreview}
                 alt="Foto de perfil Asistente Poblar"
-                fill
-                className="object-cover"
-                sizes="96px"
+                className="h-full w-full object-cover"
               />
             </div>
             <div className="space-y-1 text-sm text-[var(--muted-foreground)]">
               <p className="inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
                 <ImageIcon className="h-4 w-4" />
-                Foto: Asistente Poblar
+                Foto: {profileFile ? profileFile.name : "Asistente Poblar"}
               </p>
               <p>
                 Nombre visible:{" "}
@@ -348,6 +364,38 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
               </p>
               <p>
                 Saludo del bot: “{ORG_BRAND_NAME}” {ORG_BRAND_LEGAL_NAME}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid max-w-xl gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="waProfileImage">Elegir foto (opcional)</Label>
+              <Input
+                id="waProfileImage"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) =>
+                  onProfileFileChange(e.target.files?.[0] ?? null)
+                }
+              />
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Si no elegís nada, se usa la imagen del Asistente. Después tocá
+                el botón de abajo: eso la sube a WhatsApp (no hace falta
+                cargarla en Meta a mano).
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="metaAppId">App ID de Meta (si falla el upload)</Label>
+              <Input
+                id="metaAppId"
+                value={metaAppId}
+                onChange={(e) => setMetaAppId(e.target.value)}
+                placeholder="Ej. 123456789012345"
+              />
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Meta Developers → tu app → Configuración → Básico → ID de la
+                aplicación.
               </p>
             </div>
           </div>

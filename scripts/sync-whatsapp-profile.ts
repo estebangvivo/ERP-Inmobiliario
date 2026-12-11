@@ -7,7 +7,6 @@
  *
  * Opcional: DISPLAY_NAME="Poblar Soluciones Inmobiliarias"
  */
-import { readFile } from "node:fs/promises";
 import { getEnvWhatsAppConfig } from "../src/features/whatsapp/lib/config";
 import {
   getWhatsAppDisplayNameStatus,
@@ -15,10 +14,8 @@ import {
   updateWhatsAppBusinessProfilePicture,
   uploadWhatsAppProfilePictureHandle,
 } from "../src/features/whatsapp/lib/meta-client";
-import {
-  WHATSAPP_DISPLAY_NAME,
-  whatsappProfileImageAbsolutePath,
-} from "../src/features/whatsapp/lib/profile-brand";
+import { WHATSAPP_DISPLAY_NAME } from "../src/features/whatsapp/lib/profile-brand";
+import { loadProfileJpegBuffer } from "../src/features/whatsapp/lib/profile-image";
 
 async function main() {
   const credentials = getEnvWhatsAppConfig();
@@ -34,13 +31,14 @@ async function main() {
   const skipName = process.env.SKIP_NAME === "1";
 
   if (!skipPicture) {
-    const buffer = await readFile(whatsappProfileImageAbsolutePath());
-    console.log(`Subiendo foto (${buffer.byteLength} bytes)…`);
+    const buffer = await loadProfileJpegBuffer(null);
+    console.log(`Subiendo foto JPEG (${buffer.byteLength} bytes)…`);
     const handle = await uploadWhatsAppProfilePictureHandle({
       credentials,
       buffer,
-      mimeType: "image/png",
-      fileName: "poblar-asistente-profile.png",
+      mimeType: "image/jpeg",
+      fileName: "poblar-asistente-profile.jpg",
+      metaAppId: process.env.META_APP_ID,
     });
     await updateWhatsAppBusinessProfilePicture({
       credentials,

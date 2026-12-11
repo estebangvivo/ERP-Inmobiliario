@@ -1,6 +1,5 @@
 "use server";
 
-import { readFile } from "node:fs/promises";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { ORG_MODULE_KEYS, type AppModuleKey } from "@/features/auth/lib/modules";
@@ -19,8 +18,8 @@ import {
   ORG_BRAND_LEGAL_NAME,
   ORG_BRAND_NAME,
   WHATSAPP_DISPLAY_NAME,
-  whatsappProfileImageAbsolutePath,
 } from "@/features/whatsapp/lib/profile-brand";
+import { loadProfileJpegBuffer } from "@/features/whatsapp/lib/profile-image";
 
 export type WhatsAppSettingsActionResult = ActionResult & { message?: string };
 
@@ -218,6 +217,7 @@ const syncProfileSchema = z.object({
   requestDisplayName: z.boolean().optional().default(true),
   updateOrgBrand: z.boolean().optional().default(true),
   displayName: z.string().trim().min(1).max(120).optional(),
+  metaAppId: z.string().trim().max(64).optional().nullable(),
 });
 
 export type SyncWhatsAppBusinessProfileInput = {
@@ -225,19 +225,51 @@ export type SyncWhatsAppBusinessProfileInput = {
   requestDisplayName?: boolean;
   updateOrgBrand?: boolean;
   displayName?: string;
+  metaAppId?: string | null;
+  /** JPEG/PNG opcional elegido en el formulario. */
+  image?: File | null;
 };
 
+function formFlag(form: FormData, key: string, fallback: boolean): boolean {
+  const raw = form.get(key);
+  if (raw == null || raw === "") return fallback;
+  if (typeof raw !== "string") return fallback;
+  return raw === "1" || raw.toLowerCase() === "true";
+}
+
+function parseSyncInput(
+  input: SyncWhatsAppBusinessProfileInput | FormData,
+): SyncWhatsAppBusinessProfileInput {
+  if (input instanceof FormData) {
+    const image = input.get("image");
+    const metaAppIdRaw = input.get("metaAppId");
+    return {
+      updatePicture: formFlag(input, "updatePicture", true),
+      requestDisplayName: formFlag(input, "requestDisplayName", true),
+      updateOrgBrand: formFlag(input, "updateOrgBrand", true),
+      displayName:
+        typeof input.get("displayName") === "string"
+          ? String(input.get("displayName"))
+          : undefined,
+      metaAppId:
+        typeof metaAppIdRaw === "string" ? metaAppIdRaw.trim() || null : null,
+      image: image instanceof File && image.size > 0 ? image : null,
+    };
+  }
+  return input;
+}
+
 /**
- * Sube la foto Asistente al perfil de WhatsApp Business y solicita el
- * nombre visible "Poblar Soluciones Inmobiliarias" (revisión de Meta).
- * También alinea name/legalName de la org para el saludo del bot.
+ * Sube la foto Asistente (o una elegida) al perfil de WhatsApp Business y
+ * solicita el nombre visible (revisión de Meta).
  */
 export async function syncWhatsAppBusinessProfileAction(
-  input: SyncWhatsAppBusinessProfileInput = {},
+  input: SyncWhatsAppBusinessProfileInput | FormData = {},
 ): Promise<WhatsAppSettingsActionResult> {
   try {
     const session = await requireOrgAdmin();
-    const parsed = syncProfileSchema.safeParse(input);
+    const raw = parseSyncInput(input);
+    const parsed = syncProfileSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: "Datos de sincronización inválidos." };
     }
@@ -271,12 +303,17 @@ export async function syncWhatsAppBusinessProfileAction(
     }
 
     if (parsed.data.updatePicture) {
-      const buffer = await readFile(whatsappProfileImageAbsolutePath());
+      const uploaded =
+        raw.image && raw.image.size > 0
+          ? Buffer.from(await raw.image.arrayBuffer())
+          : null;
+      const jpeg = await loadProfileJpegBuffer(uploaded);
       const handle = await uploadWhatsAppProfilePictureHandle({
         credentials,
-        buffer,
-        mimeType: "image/png",
-        fileName: "poblar-asistente-profile.png",
+        buffer: jpeg,
+        mimeType: "image/jpeg",
+        fileName: "poblar-asistente-profile.jpg",
+        metaAppId: parsed.data.metaAppId,
       });
       await updateWhatsAppBusinessProfilePicture({
         credentials,
@@ -310,6 +347,9 @@ export async function syncWhatsAppBusinessProfileAction(
     };
   } catch (err) {
     if (err instanceof WhatsAppApiError) {
+      return { ok: false, error: err.message };
+    }
+    if (err instanceof Error && err.message) {
       return { ok: false, error: err.message };
     }
     console.error("syncWhatsAppBusinessProfileAction", err);

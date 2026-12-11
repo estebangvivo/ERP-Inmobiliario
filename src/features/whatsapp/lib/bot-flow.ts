@@ -47,6 +47,14 @@ import {
   looksLikeOffMenuConversation,
 } from "@/features/whatsapp/lib/agent-ownership";
 import {
+  buildAreaHandoffAnnouncedMessage,
+  buildAreaHandoffAskNoteMessage,
+  buildWelcomeMenuIntro,
+  formatMenuRowLine,
+  HANDOFF_NOTE_RECEIVED_ACK,
+  WELCOME_MENU_FOOTER,
+} from "@/features/whatsapp/lib/bot-copy";
+import {
   lookupWhatsAppContact,
   type WhatsAppContactProfile,
 } from "@/features/whatsapp/services/contact-lookup-service";
@@ -341,6 +349,7 @@ async function sendBotList(
   rows: Array<{ id: string; title: string; description: string }>,
   step: BotStep,
   payload: BotPayload,
+  options?: { footer?: string; parenDescriptions?: boolean },
 ) {
   if (!(await botMaySpeak(session.id))) {
     console.info("whatsapp skip menu: chat taken by human", session.id);
@@ -351,16 +360,19 @@ async function sendBotList(
     return;
   }
 
+  const footer =
+    options?.footer ?? "Respondé con el número o el nombre de la opción.";
   // Texto primero: más fiable que listas interactivas de Meta en varios WABA.
   const textBody = [
     body,
     "",
-    ...rows.map(
-      (r, i) =>
-        `${i + 1}. ${r.title}${r.description ? ` — ${r.description}` : ""}`,
+    ...rows.map((r, i) =>
+      options?.parenDescriptions
+        ? formatMenuRowLine(i + 1, r.title, r.description)
+        : `${i + 1}. ${r.title}${r.description ? ` — ${r.description}` : ""}`,
     ),
     "",
-    "Respondé con el número o el nombre de la opción.",
+    footer,
   ].join("\n");
 
   // Re-check justo antes de llamar a Meta (eco de WhatsApp Web en paralelo).
@@ -473,6 +485,17 @@ async function resolveAreaMenuRows(
   };
 }
 
+async function loadOrgBrand(organizationId: string) {
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: { name: true, legalName: true },
+  });
+  return {
+    name: org?.name?.trim() || "la inmobiliaria",
+    legalName: org?.legalName ?? null,
+  };
+}
+
 async function sendAreaMenu(
   session: WhatsAppChatSession,
   credentials: WhatsAppCredentials,
@@ -480,9 +503,12 @@ async function sendAreaMenu(
   profile: WhatsAppContactProfile | null,
 ) {
   const name = greetingName(profile, session, payload);
-  const body = name
-    ? `¡Hola ${name}! Soy el asistente de la inmobiliaria. ¿Con qué área te podemos ayudar?`
-    : "¡Hola! Soy el asistente de la inmobiliaria. ¿Con qué área te podemos ayudar?";
+  const brand = await loadOrgBrand(session.organizationId);
+  const body = buildWelcomeMenuIntro({
+    contactFirstName: name,
+    orgName: brand.name,
+    orgLegalName: brand.legalName,
+  });
 
   const { rows, areaMenuIds } = await resolveAreaMenuRows(
     session.organizationId,
@@ -495,6 +521,7 @@ async function sendAreaMenu(
     rows,
     "AREA_MENU",
     { ...payload, areaMenuIds: areaMenuIds.length ? areaMenuIds : undefined },
+    { footer: WELCOME_MENU_FOOTER, parenDescriptions: true },
   );
 }
 
@@ -524,7 +551,7 @@ async function completeOrgAreaHandoff(
     await sendBotText(
       session,
       credentials,
-      `Contanos brevemente tu consulta de ${match.name}:`,
+      buildAreaHandoffAskNoteMessage(match.name),
     );
     await updateSessionBotState(session.id, {
       botStep: "COLLECT_AREA_NOTE",
@@ -551,11 +578,8 @@ async function completeOrgAreaHandoff(
     requestedArea: mapped,
   });
 
-  await sendBotText(
-    session,
-    credentials,
-    `Perfecto. Te vamos a conectar con alguien del área de *${match.name}*. Te atenderán en breve.`,
-  );
+  // El aviso de derivación ya se mandó al pedir la nota; acá solo confirmamos.
+  await sendBotText(session, credentials, HANDOFF_NOTE_RECEIVED_ACK);
 
   const notifyUserIds =
     match.agentUserIds.length > 0
@@ -716,13 +740,17 @@ async function requestHumanHandoff(
     requestedArea,
   });
 
-  const areaLabel = requestedArea
-    ? WHATSAPP_AGENT_AREA_LABELS[requestedArea]
-    : "un asesor";
+  const areaLabel =
+    payload.orgAreaName?.trim() ||
+    (requestedArea ? WHATSAPP_AGENT_AREA_LABELS[requestedArea] : null) ||
+    "la inmobiliaria";
+  // Si ya pedimos la nota, solo confirmamos; si no, avisamos la derivación.
   await sendBotText(
     session,
     credentials,
-    `Perfecto. Te vamos a conectar con ${areaLabel}. Un agente te atenderá en breve.`,
+    payload.areaNote?.trim()
+      ? HANDOFF_NOTE_RECEIVED_ACK
+      : buildAreaHandoffAnnouncedMessage(areaLabel),
   );
 
   await publishWaitingAgentEvent({
@@ -787,7 +815,7 @@ async function handleAreaSelection(
   await sendBotText(
     session,
     credentials,
-    `Contanos brevemente tu consulta de ${WHATSAPP_AGENT_AREA_LABELS[area]}:`,
+    buildAreaHandoffAskNoteMessage(WHATSAPP_AGENT_AREA_LABELS[area]),
   );
   await updateSessionBotState(session.id, {
     botStep: "COLLECT_AREA_NOTE",

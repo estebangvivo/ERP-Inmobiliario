@@ -18,6 +18,7 @@ import {
   isWhatsAppMediaType,
 } from "@/features/whatsapp/lib/media";
 import { humanAgentOwnsConversation } from "@/features/whatsapp/lib/agent-ownership";
+import { isAgentIdleTimedOut } from "@/features/whatsapp/lib/bot-copy";
 import {
   extractInboundMessages,
   extractMessageEchoes,
@@ -137,6 +138,27 @@ async function loadOutboundOwnershipTimestamps(sessionId: string) {
     lastHumanAgentId: lastHuman?.sentByUserId ?? null,
     lastBotAt: lastBot?.createdAt ?? null,
   };
+}
+
+/**
+ * Reloj de idle: última actividad del agente, o del bot si sigue en espera
+ * (nadie tomó el chat todavía).
+ */
+async function loadAgentIdleReferenceAt(
+  sessionId: string,
+  status: string,
+): Promise<Date | null> {
+  const ownership = await loadOutboundOwnershipTimestamps(sessionId);
+  if (status === "AGENT_HANDLED") {
+    return ownership.lastHumanAgentAt;
+  }
+  if (status === "WAITING_AGENT") {
+    const agentAt = ownership.lastHumanAgentAt?.getTime() ?? 0;
+    const botAt = ownership.lastBotAt?.getTime() ?? 0;
+    if (agentAt === 0 && botAt === 0) return null;
+    return new Date(Math.max(agentAt, botAt));
+  }
+  return ownership.lastHumanAgentAt;
 }
 
 /** Eco del celular/WhatsApp Web: guardar como saliente humano y tomar posesión. */
@@ -285,15 +307,38 @@ async function handleInboundMessage(
     return;
   }
 
-  await markWhatsAppMessageRead(credentials, inbound.waMessageId);
-
   // Estado fresco: evita ramas con datos viejos tras handoff/cierre.
   let session = await prisma.whatsAppChatSession.findUniqueOrThrow({
     where: { id: created.id },
   });
 
-  // Con agente humano: el bot no habla hasta Cerrar o Devolver al bot.
-  if (session.status === "AGENT_HANDLED" || session.assignedAgentId) {
+  // Con agente / en espera: si pasaron 1h sin respuesta, el bot retoma.
+  if (
+    session.status === "AGENT_HANDLED" ||
+    session.status === "WAITING_AGENT" ||
+    session.assignedAgentId
+  ) {
+    const idleRef = await loadAgentIdleReferenceAt(
+      session.id,
+      session.status === "WAITING_AGENT" ? "WAITING_AGENT" : "AGENT_HANDLED",
+    );
+    if (isAgentIdleTimedOut(idleRef)) {
+      try {
+        session = await reopenClosedSessionToBot({
+          sessionId: session.id,
+          organizationId,
+        });
+      } catch (reopenErr) {
+        console.error("whatsapp idle reopen failed", session.id, reopenErr);
+      }
+      await markWhatsAppMessageRead(credentials, inbound.waMessageId);
+      await startBotConversation(session, credentials, {
+        inboundBody: inbound.body,
+      });
+      return;
+    }
+
+    // Sigue con humano: no marcar leído (evita "visto" sin respuesta real).
     publishWhatsAppInboxEvent({
       type: "session.updated",
       organizationId,
@@ -303,10 +348,11 @@ async function handleInboundMessage(
     return;
   }
 
+  await markWhatsAppMessageRead(credentials, inbound.waMessageId);
+
   // Si el equipo fue el último en hablar (chat iniciado o retomado por nosotros),
   // el bot no debe contestar aunque el status haya quedado BOT_ACTIVE por error.
-  // CLOSED sí puede reabrir el bot (el cierre avisa que escriban de nuevo).
-  if (session.status === "BOT_ACTIVE" || session.status === "WAITING_AGENT") {
+  if (session.status === "BOT_ACTIVE") {
     const ownership = await loadOutboundOwnershipTimestamps(session.id);
     if (
       humanAgentOwnsConversation({
@@ -343,15 +389,6 @@ async function handleInboundMessage(
   try {
     // Media entrante: con bot activo/cerrado no alcanza con un ack — hay que derivar.
     if (isWhatsAppMediaType(inbound.messageType)) {
-      if (session.status === "WAITING_AGENT") {
-        publishWhatsAppInboxEvent({
-          type: "session.updated",
-          organizationId,
-          sessionId: session.id,
-          payload: { status: session.status },
-        });
-        return;
-      }
       if (session.status === "BOT_ACTIVE" || session.status === "CLOSED") {
         const caption = inbound.media?.caption?.trim();
         // Caption con texto de menú (número/área): seguir el flujo normal.
@@ -383,42 +420,6 @@ async function handleInboundMessage(
         });
         return;
       }
-    }
-
-    // Tras derivar (esperando agente): gracias/chau no reinician el menú.
-    if (session.status === "WAITING_AGENT") {
-      if (isCourtesyOrFarewell(inbound.body)) {
-        await sendCourtesyAck(
-          session.id,
-          organizationId,
-          session.waContactPhone,
-          credentials,
-          true,
-        );
-        return;
-      }
-      // Solo hola/menu explícito retoma el asistente (nueva consulta).
-      if (isGreetingOrMenu(inbound.body)) {
-        try {
-          session = await reopenClosedSessionToBot({
-            sessionId: session.id,
-            organizationId,
-          });
-        } catch (reopenErr) {
-          console.error("whatsapp reopen failed", session.id, reopenErr);
-        }
-        await startBotConversation(session, credentials, {
-          inboundBody: inbound.body,
-        });
-        return;
-      }
-      publishWhatsAppInboxEvent({
-        type: "session.updated",
-        organizationId,
-        sessionId: session.id,
-        payload: { status: session.status },
-      });
-      return;
     }
 
     if (session.status === "BOT_ACTIVE" && isCourtesyOrFarewell(inbound.body)) {

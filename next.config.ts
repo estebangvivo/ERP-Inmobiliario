@@ -10,6 +10,8 @@ const nextConfig: NextConfig = {
     localPatterns: [
       { pathname: "/brand/**", search: "" },
       { pathname: "/brand/**" },
+      { pathname: "/whatsapp/**", search: "" },
+      { pathname: "/whatsapp/**" },
     ],
   },
 };

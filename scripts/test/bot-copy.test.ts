@@ -15,10 +15,10 @@ describe("bot-copy", () => {
     const text = buildWelcomeMenuIntro({
       contactFirstName: "Dai",
       orgName: "Poblar",
-      orgLegalName: "Negocios Inmobiliarios",
+      orgLegalName: "Soluciones Inmobiliarias",
     });
     assert.match(text, /¡Hola Dai!/);
-    assert.match(text, /"Poblar" Negocios Inmobiliarios/);
+    assert.match(text, /"Poblar" Soluciones Inmobiliarias/);
     assert.match(text, /¿En qué podemos ayudarte hoy\?/);
   });
 
@@ -62,9 +62,9 @@ describe("bot-copy", () => {
     assert.equal(
       organizationBrandLine({
         name: "Poblar",
-        legalName: "Negocios Inmobiliarios",
+        legalName: "Soluciones Inmobiliarias",
       }),
-      `"Poblar" Negocios Inmobiliarios`,
+      `"Poblar" Soluciones Inmobiliarias`,
     );
   });
 });

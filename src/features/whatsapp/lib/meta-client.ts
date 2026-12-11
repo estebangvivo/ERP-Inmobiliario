@@ -353,3 +353,209 @@ export async function sendWhatsAppMedia(input: {
     ? lastError
     : new WhatsAppApiError("No se pudo enviar el archivo de WhatsApp", 500);
 }
+
+async function resolveMetaAppId(
+  credentials: WhatsAppCredentials,
+): Promise<string> {
+  const fromEnv = process.env.META_APP_ID?.trim();
+  if (fromEnv) return fromEnv;
+
+  const url = new URL(
+    `https://graph.facebook.com/${credentials.graphApiVersion}/debug_token`,
+  );
+  url.searchParams.set("input_token", credentials.accessToken);
+  url.searchParams.set("access_token", credentials.accessToken);
+
+  const res = await fetch(url, { cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as {
+    data?: { app_id?: string };
+    error?: { message?: string };
+  };
+
+  const appId = data.data?.app_id?.trim();
+  if (!res.ok || !appId) {
+    throw new WhatsAppApiError(
+      data.error?.message ??
+        "No se pudo resolver META_APP_ID para subir la foto de perfil.",
+      res.status || 500,
+      data,
+    );
+  }
+  return appId;
+}
+
+/** Sube un PNG/JPEG y devuelve el handle para profile_picture_handle. */
+export async function uploadWhatsAppProfilePictureHandle(input: {
+  credentials: WhatsAppCredentials;
+  buffer: Buffer;
+  mimeType: "image/png" | "image/jpeg";
+  fileName: string;
+}): Promise<string> {
+  const appId = await resolveMetaAppId(input.credentials);
+  const sessionUrl = new URL(
+    `https://graph.facebook.com/${input.credentials.graphApiVersion}/${appId}/uploads`,
+  );
+  sessionUrl.searchParams.set("file_name", input.fileName);
+  sessionUrl.searchParams.set("file_length", String(input.buffer.byteLength));
+  sessionUrl.searchParams.set("file_type", input.mimeType);
+  sessionUrl.searchParams.set("access_token", input.credentials.accessToken);
+
+  const sessionRes = await fetch(sessionUrl, {
+    method: "POST",
+    cache: "no-store",
+  });
+  const sessionData = (await sessionRes.json().catch(() => ({}))) as {
+    id?: string;
+    error?: { message?: string };
+  };
+  if (!sessionRes.ok || !sessionData.id) {
+    throw new WhatsAppApiError(
+      sessionData.error?.message ??
+        `No se pudo abrir la sesión de upload (${sessionRes.status})`,
+      sessionRes.status,
+      sessionData,
+    );
+  }
+
+  const uploadRes = await fetch(
+    `https://graph.facebook.com/${input.credentials.graphApiVersion}/${sessionData.id}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `OAuth ${input.credentials.accessToken}`,
+        file_offset: "0",
+        "Content-Type": input.mimeType,
+      },
+      body: new Uint8Array(input.buffer),
+      cache: "no-store",
+    },
+  );
+  const uploadData = (await uploadRes.json().catch(() => ({}))) as {
+    h?: string;
+    error?: { message?: string };
+  };
+  if (!uploadRes.ok || !uploadData.h) {
+    throw new WhatsAppApiError(
+      uploadData.error?.message ??
+        `No se pudo subir la foto de perfil (${uploadRes.status})`,
+      uploadRes.status,
+      uploadData,
+    );
+  }
+  return uploadData.h;
+}
+
+export async function updateWhatsAppBusinessProfilePicture(input: {
+  credentials: WhatsAppCredentials;
+  profilePictureHandle: string;
+}): Promise<void> {
+  const res = await fetch(
+    graphUrl(
+      input.credentials,
+      `${input.credentials.phoneNumberId}/whatsapp_business_profile`,
+    ),
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.credentials.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        profile_picture_handle: input.profilePictureHandle,
+      }),
+      cache: "no-store",
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    error?: { message?: string };
+  };
+  if (!res.ok || data.success === false) {
+    throw new WhatsAppApiError(
+      data.error?.message ??
+        `No se pudo actualizar la foto de perfil (${res.status})`,
+      res.status,
+      data,
+    );
+  }
+}
+
+/** Solicita cambio de nombre visible (queda en revisión de Meta). */
+export async function requestWhatsAppDisplayName(input: {
+  credentials: WhatsAppCredentials;
+  displayName: string;
+}): Promise<void> {
+  const name = input.displayName.trim();
+  if (!name) {
+    throw new WhatsAppApiError("El nombre visible no puede estar vacío.", 400);
+  }
+
+  const url = new URL(
+    graphUrl(input.credentials, input.credentials.phoneNumberId),
+  );
+  url.searchParams.set("new_display_name", name);
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${input.credentials.accessToken}`,
+    },
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    error?: { message?: string };
+  };
+  if (!res.ok || data.success === false) {
+    throw new WhatsAppApiError(
+      data.error?.message ??
+        `No se pudo solicitar el cambio de nombre (${res.status})`,
+      res.status,
+      data,
+    );
+  }
+}
+
+export async function getWhatsAppDisplayNameStatus(
+  credentials: WhatsAppCredentials,
+): Promise<{
+  verifiedName?: string;
+  nameStatus?: string;
+  newDisplayName?: string;
+  newNameStatus?: string;
+}> {
+  const url = new URL(graphUrl(credentials, credentials.phoneNumberId));
+  url.searchParams.set(
+    "fields",
+    "verified_name,name_status,new_display_name,new_name_status",
+  );
+
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${credentials.accessToken}`,
+    },
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    verified_name?: string;
+    name_status?: string;
+    new_display_name?: string;
+    new_name_status?: string;
+    error?: { message?: string };
+  };
+  if (!res.ok) {
+    throw new WhatsAppApiError(
+      data.error?.message ??
+        `No se pudo consultar el estado del nombre (${res.status})`,
+      res.status,
+      data,
+    );
+  }
+  return {
+    verifiedName: data.verified_name,
+    nameStatus: data.name_status,
+    newDisplayName: data.new_display_name,
+    newNameStatus: data.new_name_status,
+  };
+}

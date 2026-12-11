@@ -8,6 +8,7 @@ import {
   CircleDashed,
   Copy,
   ExternalLink,
+  ImageIcon,
   Shield,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,8 +26,17 @@ import {
   WHATSAPP_ROUTING_MODE_LABELS,
   type WhatsAppOrgConfig,
 } from "@/features/whatsapp/lib/agent-config";
-import { updateWhatsAppOrgSettingsAction } from "@/features/whatsapp/actions/settings-actions";
+import {
+  syncWhatsAppBusinessProfileAction,
+  updateWhatsAppOrgSettingsAction,
+} from "@/features/whatsapp/actions/settings-actions";
+import {
+  ORG_BRAND_LEGAL_NAME,
+  ORG_BRAND_NAME,
+  WHATSAPP_DISPLAY_NAME,
+} from "@/features/whatsapp/lib/profile-brand";
 import type { WhatsAppRoutingMode } from "@prisma/client";
+import Image from "next/image";
 
 function ConnectionStatus({ org }: { org: WhatsAppOrgConfig }) {
   const steps = [
@@ -108,8 +118,11 @@ function WebhookUrlField({ url }: { url: string }) {
 export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [profilePending, startProfileTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSaved, setProfileSaved] = useState<string | null>(null);
 
   const [accessToken, setAccessToken] = useState("");
   const [verifyToken, setVerifyToken] = useState("");
@@ -141,6 +154,25 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
       setAccessToken("");
       setVerifyToken("");
       setSaved(result.message ?? "Guardado.");
+      router.refresh();
+    });
+  }
+
+  function syncProfile() {
+    setProfileError(null);
+    setProfileSaved(null);
+    startProfileTransition(async () => {
+      const result = await syncWhatsAppBusinessProfileAction({
+        updatePicture: true,
+        requestDisplayName: true,
+        updateOrgBrand: true,
+        displayName: WHATSAPP_DISPLAY_NAME,
+      });
+      if (!result.ok) {
+        setProfileError(result.error ?? "No se pudo sincronizar el perfil.");
+        return;
+      }
+      setProfileSaved(result.message ?? "Perfil sincronizado.");
       router.refresh();
     });
   }
@@ -276,6 +308,75 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
           <Button type="button" onClick={save} disabled={pending}>
             {pending ? "Guardando…" : "Guardar conexión"}
           </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <CardTitle>Perfil público de WhatsApp</CardTitle>
+              <CardDescription className="mt-1 max-w-2xl">
+                Publicá la imagen del Asistente como foto de perfil y solicitá el
+                nombre visible “{WHATSAPP_DISPLAY_NAME}”. Meta revisa el nombre;
+                cuando lo apruebe hay que re-registrar el número.
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-full border border-[var(--border)] bg-[var(--muted)]">
+              <Image
+                src="/whatsapp/poblar-asistente-profile.png"
+                alt="Foto de perfil Asistente Poblar"
+                fill
+                className="object-cover"
+                sizes="96px"
+              />
+            </div>
+            <div className="space-y-1 text-sm text-[var(--muted-foreground)]">
+              <p className="inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
+                <ImageIcon className="h-4 w-4" />
+                Foto: Asistente Poblar
+              </p>
+              <p>
+                Nombre visible:{" "}
+                <span className="font-medium text-[var(--foreground)]">
+                  {WHATSAPP_DISPLAY_NAME}
+                </span>
+              </p>
+              <p>
+                Saludo del bot: “{ORG_BRAND_NAME}” {ORG_BRAND_LEGAL_NAME}
+              </p>
+            </div>
+          </div>
+
+          {profileError ? (
+            <p className="text-sm text-red-600 dark:text-red-400">
+              {profileError}
+            </p>
+          ) : null}
+          {profileSaved ? (
+            <p className="text-sm text-emerald-600 dark:text-emerald-400">
+              {profileSaved}
+            </p>
+          ) : null}
+
+          <Button
+            type="button"
+            onClick={syncProfile}
+            disabled={profilePending || !org.configured}
+          >
+            {profilePending
+              ? "Sincronizando…"
+              : "Actualizar foto y solicitar nombre"}
+          </Button>
+          {!org.configured ? (
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Primero completá la conexión con Meta arriba.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 

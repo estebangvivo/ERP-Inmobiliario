@@ -1,11 +1,26 @@
 "use server";
 
+import { readFile } from "node:fs/promises";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { ORG_MODULE_KEYS, type AppModuleKey } from "@/features/auth/lib/modules";
 import { requireOrgAdmin } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import type { ActionResult } from "@/server/actions/users";
+import { getOrganizationWhatsAppConfig } from "@/features/whatsapp/lib/config";
+import {
+  WhatsAppApiError,
+  getWhatsAppDisplayNameStatus,
+  requestWhatsAppDisplayName,
+  updateWhatsAppBusinessProfilePicture,
+  uploadWhatsAppProfilePictureHandle,
+} from "@/features/whatsapp/lib/meta-client";
+import {
+  ORG_BRAND_LEGAL_NAME,
+  ORG_BRAND_NAME,
+  WHATSAPP_DISPLAY_NAME,
+  whatsappProfileImageAbsolutePath,
+} from "@/features/whatsapp/lib/profile-brand";
 
 export type WhatsAppSettingsActionResult = ActionResult & { message?: string };
 
@@ -195,5 +210,112 @@ export async function updateWhatsAppAgentsSettingsAction(
     return { ok: true, message: "Agentes de WhatsApp actualizados." };
   } catch {
     return { ok: false, error: "No se pudieron guardar los agentes." };
+  }
+}
+
+const syncProfileSchema = z.object({
+  updatePicture: z.boolean().optional().default(true),
+  requestDisplayName: z.boolean().optional().default(true),
+  updateOrgBrand: z.boolean().optional().default(true),
+  displayName: z.string().trim().min(1).max(120).optional(),
+});
+
+export type SyncWhatsAppBusinessProfileInput = {
+  updatePicture?: boolean;
+  requestDisplayName?: boolean;
+  updateOrgBrand?: boolean;
+  displayName?: string;
+};
+
+/**
+ * Sube la foto Asistente al perfil de WhatsApp Business y solicita el
+ * nombre visible "Poblar Soluciones Inmobiliarias" (revisión de Meta).
+ * También alinea name/legalName de la org para el saludo del bot.
+ */
+export async function syncWhatsAppBusinessProfileAction(
+  input: SyncWhatsAppBusinessProfileInput = {},
+): Promise<WhatsAppSettingsActionResult> {
+  try {
+    const session = await requireOrgAdmin();
+    const parsed = syncProfileSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: "Datos de sincronización inválidos." };
+    }
+
+    const credentials = await getOrganizationWhatsAppConfig(
+      session.organizationId,
+    );
+    if (!credentials) {
+      return {
+        ok: false,
+        error:
+          "WhatsApp no está configurado. Guardá el token y el Phone Number ID primero.",
+      };
+    }
+
+    const displayName =
+      parsed.data.displayName?.trim() || WHATSAPP_DISPLAY_NAME;
+    const parts: string[] = [];
+
+    if (parsed.data.updateOrgBrand) {
+      await prisma.organization.update({
+        where: { id: session.organizationId },
+        data: {
+          name: ORG_BRAND_NAME,
+          legalName: ORG_BRAND_LEGAL_NAME,
+        },
+      });
+      parts.push(
+        `Marca del bot: "${ORG_BRAND_NAME}" ${ORG_BRAND_LEGAL_NAME}.`,
+      );
+    }
+
+    if (parsed.data.updatePicture) {
+      const buffer = await readFile(whatsappProfileImageAbsolutePath());
+      const handle = await uploadWhatsAppProfilePictureHandle({
+        credentials,
+        buffer,
+        mimeType: "image/png",
+        fileName: "poblar-asistente-profile.png",
+      });
+      await updateWhatsAppBusinessProfilePicture({
+        credentials,
+        profilePictureHandle: handle,
+      });
+      parts.push("Foto de perfil de WhatsApp actualizada.");
+    }
+
+    if (parsed.data.requestDisplayName) {
+      await requestWhatsAppDisplayName({ credentials, displayName });
+      let statusNote = "";
+      try {
+        const status = await getWhatsAppDisplayNameStatus(credentials);
+        if (status.newNameStatus) {
+          statusNote = ` Estado: ${status.newNameStatus}.`;
+        }
+      } catch {
+        /* consulta opcional */
+      }
+      parts.push(
+        `Nombre visible solicitado: “${displayName}”. Meta debe aprobarlo; después hay que re-registrar el número.${statusNote}`,
+      );
+    }
+
+    revalidatePath("/whatsapp");
+    revalidatePath("/whatsapp/configuracion");
+    revalidatePath("/ajustes");
+    return {
+      ok: true,
+      message: parts.join(" ") || "Perfil sincronizado.",
+    };
+  } catch (err) {
+    if (err instanceof WhatsAppApiError) {
+      return { ok: false, error: err.message };
+    }
+    console.error("syncWhatsAppBusinessProfileAction", err);
+    return {
+      ok: false,
+      error: "No se pudo sincronizar el perfil de WhatsApp.",
+    };
   }
 }

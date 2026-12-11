@@ -95,10 +95,11 @@ function WebhookUrlField({ url }: { url: string }) {
       </div>
       <p className="text-xs text-[var(--muted-foreground)]">
         Pegá esta URL en Meta Developers → WhatsApp → Configuración → Webhook.
-        Usá el mismo token de verificación que cargás abajo. Suscribí también el
-        campo <span className="font-mono">smb_message_echoes</span> si escriben
-        desde el celular o WhatsApp Web (coexistencia): así el bot no contesta
-        cuando el equipo inicia el chat desde ahí.
+        Usá el mismo token de verificación que cargás abajo. Obligatorio si
+        escriben desde el celular o WhatsApp Web: suscribí{" "}
+        <span className="font-mono">smb_message_echoes</span> (coexistencia).
+        Sin ese campo Meta no avisa esos mensajes y el bot puede seguir
+        mandando el menú.
       </p>
     </div>
   );

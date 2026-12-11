@@ -7,11 +7,14 @@ import {
   CheckCircle2,
   CircleDashed,
   Copy,
+  Download,
   ExternalLink,
   ImageIcon,
+  Smartphone,
   Shield,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -330,18 +333,19 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
 
       <Card>
         <CardHeader className="space-y-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <CardTitle>Perfil público de WhatsApp</CardTitle>
-              <CardDescription className="mt-1 max-w-2xl">
-                Publicá la imagen del Asistente como foto de perfil y solicitá el
-                nombre visible “{WHATSAPP_DISPLAY_NAME}”. Meta revisa el nombre;
-                cuando lo apruebe hay que re-registrar el número.
-              </CardDescription>
-            </div>
+          <div>
+            <CardTitle>Perfil público de WhatsApp</CardTitle>
+            <CardDescription className="mt-1 max-w-2xl">
+              Con coexistencia (WhatsApp Business en el celular + Cloud API),
+              Meta{" "}
+              <span className="font-medium text-[var(--foreground)]">
+                no deja cambiar la foto ni el nombre desde la API
+              </span>
+              . Hay que hacerlo en la app del teléfono.
+            </CardDescription>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
             <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-full border border-[var(--border)] bg-[var(--muted)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -354,77 +358,131 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
             <div className="space-y-1 text-sm text-[var(--muted-foreground)]">
               <p className="inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
                 <ImageIcon className="h-4 w-4" />
-                Foto: {profileFile ? profileFile.name : "Asistente Poblar"}
+                Foto objetivo: Asistente Poblar
               </p>
               <p>
-                Nombre visible:{" "}
+                Nombre objetivo:{" "}
                 <span className="font-medium text-[var(--foreground)]">
                   {WHATSAPP_DISPLAY_NAME}
                 </span>
               </p>
               <p>
-                Saludo del bot: “{ORG_BRAND_NAME}” {ORG_BRAND_LEGAL_NAME}
+                Saludo del bot en el ERP: “{ORG_BRAND_NAME}”{" "}
+                {ORG_BRAND_LEGAL_NAME}
               </p>
             </div>
           </div>
 
-          <div className="grid max-w-xl gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="waProfileImage">Elegir foto (opcional)</Label>
-              <Input
-                id="waProfileImage"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) =>
-                  onProfileFileChange(e.target.files?.[0] ?? null)
-                }
-              />
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Si no elegís nada, se usa la imagen del Asistente. Después tocá
-                el botón de abajo: eso la sube a WhatsApp (no hace falta
-                cargarla en Meta a mano).
-              </p>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-3 text-sm">
+            <p className="mb-2 inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
+              <Smartphone className="h-4 w-4" />
+              Pasos en el celular (WhatsApp Business)
+            </p>
+            <ol className="list-decimal space-y-1.5 pl-5 text-[var(--muted-foreground)]">
+              <li>
+                Descargá la imagen del Asistente y guardala en el teléfono.
+              </li>
+              <li>
+                Abrí <span className="font-medium text-[var(--foreground)]">WhatsApp Business</span>{" "}
+                con el número del bot → menú →{" "}
+                <span className="font-medium text-[var(--foreground)]">
+                  Herramientas de negocio / Perfil de la empresa
+                </span>
+                .
+              </li>
+              <li>Cambiá la foto de perfil eligiendo la imagen descargada.</li>
+              <li>
+                Editá el nombre de la empresa a{" "}
+                <span className="font-medium text-[var(--foreground)]">
+                  {WHATSAPP_DISPLAY_NAME}
+                </span>
+                . Meta puede pedirte revisión.
+              </li>
+            </ol>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <a
+                href={WHATSAPP_PROFILE_IMAGE_PUBLIC_PATH}
+                download="poblar-asistente-profile.jpg"
+                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+              >
+                <Download className="h-4 w-4" />
+                Descargar foto Asistente
+              </a>
+              <a
+                href="/whatsapp/poblar-asistente-profile.png"
+                download="poblar-asistente-profile.png"
+                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+              >
+                <Download className="h-4 w-4" />
+                Descargar PNG
+              </a>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="metaAppId">App ID de Meta (si falla el upload)</Label>
-              <Input
-                id="metaAppId"
-                value={metaAppId}
-                onChange={(e) => setMetaAppId(e.target.value)}
-                placeholder="Ej. 123456789012345"
-              />
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Meta Developers → tu app → Configuración → Básico → ID de la
-                aplicación.
-              </p>
-            </div>
+            <p className="mt-2 text-xs text-[var(--muted-foreground)]">
+              Si en tu celular ves “Poblar Bot”, suele ser el nombre del
+              contacto guardado en ese teléfono, no el nombre del negocio.
+            </p>
           </div>
 
-          {profileError ? (
-            <p className="text-sm text-red-600 dark:text-red-400">
-              {profileError}
+          <div className="space-y-3 border-t border-[var(--border)] pt-4">
+            <p className="text-sm font-medium text-[var(--foreground)]">
+              Solo marca del bot en el ERP / intento por API
             </p>
-          ) : null}
-          {profileSaved ? (
-            <p className="text-sm text-emerald-600 dark:text-emerald-400">
-              {profileSaved}
-            </p>
-          ) : null}
-
-          <Button
-            type="button"
-            onClick={syncProfile}
-            disabled={profilePending || !org.configured}
-          >
-            {profilePending
-              ? "Sincronizando…"
-              : "Actualizar foto y solicitar nombre"}
-          </Button>
-          {!org.configured ? (
             <p className="text-xs text-[var(--muted-foreground)]">
-              Primero completá la conexión con Meta arriba.
+              Esto actualiza el saludo del chatbot en el sistema. La foto/nombre
+              públicos solo funcionan por API si el número es Cloud API puro
+              (sin app Business). Con coexistencia Meta responde error.
             </p>
-          ) : null}
+
+            <div className="grid max-w-xl gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="waProfileImage">Foto para intento API (opcional)</Label>
+                <Input
+                  id="waProfileImage"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) =>
+                    onProfileFileChange(e.target.files?.[0] ?? null)
+                  }
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="metaAppId">App ID de Meta (opcional)</Label>
+                <Input
+                  id="metaAppId"
+                  value={metaAppId}
+                  onChange={(e) => setMetaAppId(e.target.value)}
+                  placeholder="Ej. 123456789012345"
+                />
+              </div>
+            </div>
+
+            {profileError ? (
+              <p className="text-sm text-red-600 dark:text-red-400">
+                {profileError}
+              </p>
+            ) : null}
+            {profileSaved ? (
+              <p className="text-sm text-emerald-600 dark:text-emerald-400">
+                {profileSaved}
+              </p>
+            ) : null}
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={syncProfile}
+              disabled={profilePending || !org.configured}
+            >
+              {profilePending
+                ? "Sincronizando…"
+                : "Actualizar marca del bot e intentar API"}
+            </Button>
+            {!org.configured ? (
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Primero completá la conexión con Meta arriba.
+              </p>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
 

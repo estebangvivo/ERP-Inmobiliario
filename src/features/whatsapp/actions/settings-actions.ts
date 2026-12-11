@@ -347,7 +347,12 @@ export async function syncWhatsAppBusinessProfileAction(
     };
   } catch (err) {
     if (err instanceof WhatsAppApiError) {
-      return { ok: false, error: err.message };
+      const coexistenceHint =
+        err.status === 409 ||
+        /not supported|coexist|unsupported|profile picture/i.test(err.message)
+          ? " Con coexistencia (app Business + API) la foto y el nombre se cambian en WhatsApp Business del celular, no por API."
+          : "";
+      return { ok: false, error: `${err.message}${coexistenceHint}` };
     }
     if (err instanceof Error && err.message) {
       return { ok: false, error: err.message };

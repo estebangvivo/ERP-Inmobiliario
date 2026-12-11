@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { humanAgentOwnsConversation } from "../../src/features/whatsapp/lib/agent-ownership";
+import {
+  humanAgentOwnsConversation,
+  isBotMenuBody,
+  looksLikeOffMenuConversation,
+} from "../../src/features/whatsapp/lib/agent-ownership";
 import { extractMessageEchoes } from "../../src/features/whatsapp/lib/webhook-parse";
 
 describe("humanAgentOwnsConversation", () => {
@@ -53,6 +57,41 @@ describe("humanAgentOwnsConversation", () => {
       }),
       true,
     );
+  });
+});
+
+describe("looksLikeOffMenuConversation", () => {
+  it("false para elecciones cortas de menú", () => {
+    assert.equal(looksLikeOffMenuConversation("1"), false);
+    assert.equal(looksLikeOffMenuConversation("caja"), false);
+    assert.equal(looksLikeOffMenuConversation("Ventas y Alquileres"), false);
+  });
+
+  it("true para mensajes personales largos (caso WhatsApp Web)", () => {
+    assert.equal(
+      looksLikeOffMenuConversation(
+        "Buen dia Dai como estas? queria avisarte que no voy a poder asistir mañana al desayuno",
+      ),
+      true,
+    );
+    assert.equal(
+      looksLikeOffMenuConversation(
+        "Si, queria ir a conocerlas de paso.. pero se me complico con mi niño",
+      ),
+      true,
+    );
+  });
+});
+
+describe("isBotMenuBody", () => {
+  it("detecta el menú de áreas", () => {
+    assert.equal(
+      isBotMenuBody(
+        "¡Hola! Soy el asistente de la inmobiliaria. ¿Con qué área te podemos ayudar?\n1. Caja\n\nRespondé con el número o el nombre de la opción.",
+      ),
+      true,
+    );
+    assert.equal(isBotMenuBody("Hola Trei!!"), false);
   });
 });
 

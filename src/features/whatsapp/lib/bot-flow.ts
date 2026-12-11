@@ -41,6 +41,12 @@ import {
 } from "@/features/whatsapp/services/org-area-service";
 import { classifyInboundMediaForHandoff } from "@/features/whatsapp/lib/media-routing";
 import {
+  BOT_MENU_COOLDOWN_MS,
+  humanAgentOwnsConversation,
+  isBotMenuBody,
+  looksLikeOffMenuConversation,
+} from "@/features/whatsapp/lib/agent-ownership";
+import {
   lookupWhatsAppContact,
   type WhatsAppContactProfile,
 } from "@/features/whatsapp/services/contact-lookup-service";
@@ -219,6 +225,115 @@ async function sendBotText(
   });
 }
 
+/** True si el bot todavía puede hablar (nadie tomó el chat desde WhatsApp Web/inbox). */
+async function botMaySpeak(sessionId: string): Promise<boolean> {
+  const session = await prisma.whatsAppChatSession.findUnique({
+    where: { id: sessionId },
+    select: { status: true, assignedAgentId: true },
+  });
+  if (!session) return false;
+  if (session.status === "AGENT_HANDLED" || session.assignedAgentId) {
+    return false;
+  }
+  if (session.status !== "BOT_ACTIVE" && session.status !== "CLOSED") {
+    // WAITING_AGENT u otros: el menú no debe reenviarse.
+    if (session.status === "WAITING_AGENT") return false;
+  }
+
+  const [lastHuman, lastBot] = await Promise.all([
+    prisma.whatsAppMessage.findFirst({
+      where: {
+        sessionId,
+        direction: "OUTBOUND",
+        senderType: "AGENT",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+    prisma.whatsAppMessage.findFirst({
+      where: {
+        sessionId,
+        direction: "OUTBOUND",
+        senderType: "BOT",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    }),
+  ]);
+
+  if (
+    humanAgentOwnsConversation({
+      lastHumanAgentAt: lastHuman?.createdAt ?? null,
+      lastBotAt: lastBot?.createdAt ?? null,
+    })
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+async function recentlySentBotMenu(sessionId: string): Promise<boolean> {
+  const since = new Date(Date.now() - BOT_MENU_COOLDOWN_MS);
+  const recent = await prisma.whatsAppMessage.findMany({
+    where: {
+      sessionId,
+      direction: "OUTBOUND",
+      senderType: "BOT",
+      createdAt: { gte: since },
+    },
+    select: { body: true },
+    take: 12,
+    orderBy: { createdAt: "desc" },
+  });
+  return recent.some((m) => isBotMenuBody(m.body));
+}
+
+/**
+ * Deja de mandar el menú y pasa a espera de agente (sin spamear al cliente).
+ * Cubre el caso WhatsApp Web: el equipo ya está hablando y Meta no mandó eco.
+ */
+async function yieldBotToHumanQuietly(
+  session: WhatsAppChatSession,
+  payload: BotPayload,
+  areaNote?: string,
+) {
+  const nextPayload: BotPayload = {
+    ...payload,
+    areaNote: areaNote?.trim() || payload.areaNote,
+  };
+  const leadId = await upsertLeadFromWhatsAppBot({
+    organizationId: session.organizationId,
+    phone: session.waContactPhone,
+    contactName: session.waContactName,
+    payload: nextPayload,
+    existingLeadId: session.leadId,
+  });
+
+  await updateSessionBotState(session.id, {
+    botStep: null,
+    botPayload: nextPayload,
+    status: "WAITING_AGENT",
+    leadId,
+    requestedArea: nextPayload.area ?? session.requestedArea,
+  });
+
+  await publishWaitingAgentEvent({
+    organizationId: session.organizationId,
+    sessionId: session.id,
+    leadId,
+    phone: session.waContactPhone,
+    contactName: session.waContactName,
+    area: nextPayload.area ?? session.requestedArea,
+  });
+
+  await tryAutoRoute(
+    session.id,
+    session.organizationId,
+    nextPayload.area ?? session.requestedArea,
+  );
+}
+
 async function sendBotList(
   session: WhatsAppChatSession,
   credentials: WhatsAppCredentials,
@@ -227,6 +342,15 @@ async function sendBotList(
   step: BotStep,
   payload: BotPayload,
 ) {
+  if (!(await botMaySpeak(session.id))) {
+    console.info("whatsapp skip menu: chat taken by human", session.id);
+    return;
+  }
+  if (await recentlySentBotMenu(session.id)) {
+    console.info("whatsapp skip menu: cooldown", session.id);
+    return;
+  }
+
   // Texto primero: más fiable que listas interactivas de Meta en varios WABA.
   const textBody = [
     body,
@@ -238,6 +362,12 @@ async function sendBotList(
     "",
     "Respondé con el número o el nombre de la opción.",
   ].join("\n");
+
+  // Re-check justo antes de llamar a Meta (eco de WhatsApp Web en paralelo).
+  if (!(await botMaySpeak(session.id))) {
+    console.info("whatsapp skip menu: human took over before send", session.id);
+    return;
+  }
 
   let waId: string | null = null;
   let messageType: "interactive" | "text" = "text";
@@ -819,7 +949,16 @@ export type BotProcessInput = {
 };
 
 export async function processBotMessage(input: BotProcessInput): Promise<void> {
-  const { session, credentials } = input;
+  const { session: initialSession, credentials } = input;
+  if (initialSession.status !== "BOT_ACTIVE") return;
+
+  // Eco de WhatsApp Web / toma de control puede haber ocurrido en paralelo.
+  if (!(await botMaySpeak(initialSession.id))) return;
+
+  const session =
+    (await prisma.whatsAppChatSession.findUnique({
+      where: { id: initialSession.id },
+    })) ?? initialSession;
   if (session.status !== "BOT_ACTIVE") return;
 
   let payload = parseBotPayload(session.botPayload);
@@ -973,6 +1112,15 @@ export async function processBotMessage(input: BotProcessInput): Promise<void> {
       matchAreaFromFreeText(text);
 
     if (!area) {
+      // No reenviar el menú en bucle: conversación libre o menú reciente → humano.
+      // Cubre chats donde el equipo ya responde por WhatsApp Web sin eco de Meta.
+      if (
+        looksLikeOffMenuConversation(text) ||
+        (await recentlySentBotMenu(session.id))
+      ) {
+        await yieldBotToHumanQuietly(session, payload, text);
+        return;
+      }
       await sendAreaMenu(session, credentials, payload, profile);
       return;
     }
@@ -1261,7 +1409,10 @@ export async function handOffInboundMediaFromBot(input: {
 export async function startBotConversation(
   session: WhatsAppChatSession,
   credentials: WhatsAppCredentials,
+  options?: { inboundBody?: string },
 ): Promise<void> {
+  if (!(await botMaySpeak(session.id))) return;
+
   const payload = parseBotPayload(session.botPayload);
   const { payload: resolvedPayload, profile } = await resolveContact(
     session,
@@ -1275,6 +1426,22 @@ export async function startBotConversation(
       data: { waContactName: profile.name },
     });
     session = { ...session, waContactName: profile.name };
+  }
+
+  const inbound = options?.inboundBody?.trim() ?? "";
+  // Mensaje personal largo: no tirar el menú; avisar al equipo.
+  if (inbound && looksLikeOffMenuConversation(inbound)) {
+    await yieldBotToHumanQuietly(session, resolvedPayload, inbound);
+    return;
+  }
+
+  if (await recentlySentBotMenu(session.id)) {
+    await yieldBotToHumanQuietly(
+      session,
+      resolvedPayload,
+      inbound || undefined,
+    );
+    return;
   }
 
   await sendWelcomeMenu(session, credentials, resolvedPayload, profile);

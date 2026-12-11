@@ -407,7 +407,9 @@ async function handleInboundMessage(
         } catch (reopenErr) {
           console.error("whatsapp reopen failed", session.id, reopenErr);
         }
-        await startBotConversation(session, credentials);
+        await startBotConversation(session, credentials, {
+          inboundBody: inbound.body,
+        });
         return;
       }
       publishWhatsAppInboxEvent({
@@ -446,7 +448,9 @@ async function handleInboundMessage(
         console.error("whatsapp reopen failed", session.id, reopenErr);
         // Seguimos igual: intentamos saludar con el estado actual.
       }
-      await startBotConversation(session, credentials);
+      await startBotConversation(session, credentials, {
+        inboundBody: inbound.body,
+      });
       return;
     }
 
@@ -469,6 +473,19 @@ async function handleInboundMessage(
   } catch (err) {
     console.error("whatsapp bot handle failed", session.id, err);
     try {
+      // No spamear saludo si el equipo ya tiene el chat (WhatsApp Web / inbox).
+      const fresh = await prisma.whatsAppChatSession.findUnique({
+        where: { id: session.id },
+        select: { status: true, assignedAgentId: true },
+      });
+      if (
+        fresh &&
+        (fresh.status === "AGENT_HANDLED" ||
+          fresh.status === "WAITING_AGENT" ||
+          fresh.assignedAgentId)
+      ) {
+        return;
+      }
       await sendLastResortBotHello(
         session.id,
         organizationId,

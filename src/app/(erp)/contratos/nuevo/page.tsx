@@ -28,6 +28,7 @@ export default async function NuevoContratoPage() {
         rentPrice: true,
         currency: true,
         rentCurrency: true,
+        status: true,
         ownerships: {
           orderBy: [{ isPrimary: "desc" }, { sharePct: "desc" }],
           take: 1,
@@ -58,6 +59,7 @@ export default async function NuevoContratoPage() {
             currency: p.rentCurrency ?? p.currency,
             ownerId: primary?.owner.id ?? null,
             ownerName: primary?.owner.name ?? null,
+            status: p.status,
           };
         })}
         owners={owners}

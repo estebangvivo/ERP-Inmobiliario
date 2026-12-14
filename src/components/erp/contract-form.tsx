@@ -54,6 +54,8 @@ type PropertyOpt = {
   currency?: string | null;
   ownerId?: string | null;
   ownerName?: string | null;
+  /** AVAILABLE | RESERVED | … — se muestra en el selector. */
+  status?: string | null;
 };
 
 export type ContractCreateDefaults = {
@@ -464,19 +466,28 @@ export function ContractCreateForm({
             placeholder="Buscar propiedad…"
             searchPlaceholder="Título, dirección o propietario…"
             emptyLabel="Seleccionar…"
-            options={properties.map(
-              (p): SearchableOption => ({
+            options={properties.map((p): SearchableOption => {
+              const statusTag =
+                p.status === "RESERVED"
+                  ? "Reservada"
+                  : p.status === "AVAILABLE"
+                    ? "Disponible"
+                    : null;
+              const base = p.ownerName
+                ? `${p.title} · ${p.ownerName}`
+                : p.title;
+              return {
                 value: p.id,
-                label: p.ownerName ? `${p.title} · ${p.ownerName}` : p.title,
-                keywords: [p.title, p.address, p.city, p.ownerName]
+                label: statusTag ? `${base} · ${statusTag}` : base,
+                keywords: [p.title, p.address, p.city, p.ownerName, statusTag]
                   .filter(Boolean)
                   .join(" "),
-              }),
-            )}
+              };
+            })}
           />
           <p className="text-xs text-[var(--muted-foreground)]">
-            Escribí para filtrar. Al elegir se completan propietario y alquiler
-            inicial si el sistema ya los conoce.
+            Incluye disponibles y reservadas. Al elegir se completan propietario
+            y alquiler inicial si el sistema ya los conoce.
           </p>
         </div>
         <div className="space-y-2">

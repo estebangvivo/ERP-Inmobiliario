@@ -51,7 +51,10 @@ function OutcomeToggles({
   size?: "sm" | "default";
 }) {
   return (
-    <div className="flex gap-1.5">
+    <div
+      className="flex gap-1.5"
+      title="Si marcás alquiler o venta, la propiedad pasa a Reservada"
+    >
       {OUTCOME_OPTIONS.map((o) => {
         const active = value === o;
         return (

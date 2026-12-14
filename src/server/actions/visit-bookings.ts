@@ -21,6 +21,7 @@ import {
   type VisitSlot,
 } from "@/lib/visit-slots";
 import { publicPropertiesPath } from "@/lib/public-org";
+import { nextPropertyStatusForVisitOutcome } from "@/features/visits/lib/visit-outcome-property";
 
 const ORG_SCHEDULE_SELECT = {
   visitWeekdays: true,
@@ -429,6 +430,7 @@ const MAX_VISIT_COMMENTS_LENGTH = 2000;
 
 /**
  * Seguimiento de la visita: comentarios internos y/o si derivó en un negocio.
+ * Si marca alquiler/venta, la propiedad pasa a Reservada (desde Disponible).
  * Los campos omitidos (`undefined`) no se modifican.
  */
 export async function updateVisitBookingFollowUpAction(
@@ -438,7 +440,12 @@ export async function updateVisitBookingFollowUpAction(
   const session = await requireModule("consultas");
   const booking = await prisma.propertyVisitBooking.findFirst({
     where: { id, organizationId: session.organizationId },
-    select: { id: true },
+    select: {
+      id: true,
+      propertyId: true,
+      outcome: true,
+      property: { select: { id: true, status: true } },
+    },
   });
   if (!booking) return { ok: false, error: "Reserva no encontrada." };
 
@@ -461,10 +468,55 @@ export async function updateVisitBookingFollowUpAction(
   }
   if (Object.keys(data).length === 0) return { ok: true };
 
-  await prisma.propertyVisitBooking.update({ where: { id }, data });
+  const outcomeChanging =
+    input.outcome !== undefined && input.outcome !== booking.outcome;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.propertyVisitBooking.update({ where: { id }, data });
+
+    if (!outcomeChanging || !booking.propertyId || !booking.property) return;
+
+    const nextOutcome =
+      input.outcome === undefined ? booking.outcome : input.outcome;
+
+    const [otherVisitBusiness, otherSaleReservation] = await Promise.all([
+      tx.propertyVisitBooking.findFirst({
+        where: {
+          propertyId: booking.propertyId,
+          id: { not: id },
+          outcome: { in: ["RENTAL", "SALE"] },
+        },
+        select: { id: true },
+      }),
+      tx.saleDeal.findFirst({
+        where: {
+          propertyId: booking.propertyId,
+          stage: "RESERVED",
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    const nextStatus = nextPropertyStatusForVisitOutcome({
+      currentStatus: booking.property.status,
+      outcome: nextOutcome ?? null,
+      hasOtherVisitBusiness: Boolean(otherVisitBusiness),
+      hasOtherSaleReservation: Boolean(otherSaleReservation),
+    });
+
+    if (nextStatus) {
+      await tx.property.update({
+        where: { id: booking.propertyId },
+        data: { status: nextStatus },
+      });
+    }
+  });
+
   revalidatePath("/visitas");
   revalidatePath("/agenda");
   revalidatePath("/dashboard");
+  revalidatePath("/gestion/propiedades");
+  revalidatePath("/contratos/nuevo");
   return { ok: true };
 }
 

@@ -1,24 +1,69 @@
 import { revalidatePath } from "next/cache";
-import type { WhatsAppCredentials } from "@/features/whatsapp/lib/config";
-import { getOrganizationWhatsAppConfig } from "@/features/whatsapp/lib/config";
+import { WHATSAPP_AGENT_AREA_LABELS } from "@/features/whatsapp/lib/areas";
+import { buildAgentTakeoverMessage } from "@/features/whatsapp/lib/bot-copy";
+import {
+  getOrganizationWhatsAppConfig,
+  getWhatsAppOpenerTemplate,
+  type WhatsAppCredentials,
+} from "@/features/whatsapp/lib/config";
 import {
   buildMediaBody,
   validateAttachmentFile,
   whatsappSendKindForMime,
 } from "@/features/whatsapp/lib/media";
 import {
+  isReengagementError,
   sendWhatsAppMedia,
+  sendWhatsAppTemplate,
   sendWhatsAppText,
   uploadWhatsAppMedia,
 } from "@/features/whatsapp/lib/meta-client";
-import { WHATSAPP_AGENT_AREA_LABELS } from "@/features/whatsapp/lib/areas";
-import { buildAgentTakeoverMessage } from "@/features/whatsapp/lib/bot-copy";
+import {
+  isCustomerCareWindowOpen,
+  recordOutboundAgentMessage,
+} from "@/features/whatsapp/services/message-service";
 import { publishWhatsAppInboxEvent } from "@/features/whatsapp/lib/event-bus";
 import { parseBotPayload } from "@/features/whatsapp/lib/lead-sync";
 import { isUserWhatsAppEligible } from "@/features/whatsapp/services/agent-eligibility";
-import { recordOutboundAgentMessage } from "@/features/whatsapp/services/message-service";
 import { updateSessionStatus } from "@/features/whatsapp/services/session-service";
 import { prisma } from "@/lib/prisma";
+
+export const WINDOW_CLOSED_MESSAGE =
+  "WhatsApp no permite un mensaje libre si esa persona no te escribió en las últimas 24 horas. Para escribirle primero, cargá en Configuración una plantilla aprobada de Meta cuyo cuerpo sea solo {{1}}.";
+
+async function deliverOutboundText(input: {
+  sessionId: string;
+  organizationId: string;
+  credentials: WhatsAppCredentials;
+  toPhone: string;
+  body: string;
+}): Promise<string | null> {
+  const windowOpen = await isCustomerCareWindowOpen(input.sessionId);
+  if (windowOpen) {
+    try {
+      return await sendWhatsAppText({
+        credentials: input.credentials,
+        toPhone: input.toPhone,
+        body: input.body,
+      });
+    } catch (err) {
+      if (!isReengagementError(err)) throw err;
+    }
+  }
+
+  const template = await getWhatsAppOpenerTemplate(input.organizationId);
+  if (!template) {
+    throw new Error("WINDOW_CLOSED");
+  }
+
+  return sendWhatsAppTemplate({
+    credentials: input.credentials,
+    toPhone: input.toPhone,
+    templateName: template.name,
+    languageCode: template.language,
+    bodyParameters: [input.body],
+  });
+}
 
 export async function assignAgentToChatSession(input: {
   sessionId: string;
@@ -87,18 +132,24 @@ export async function assignAgentToChatSession(input: {
       areaName,
       orgName: org?.name?.trim() || "la inmobiliaria",
     });
-    const waId = await sendWhatsAppText({
-      credentials,
-      toPhone: session.waContactPhone,
-      body,
-    });
-    await recordOutboundAgentMessage({
-      sessionId: session.id,
-      organizationId: session.organizationId,
-      body,
-      sentByUserId: input.agentUserId,
-      waMessageId: waId,
-    });
+    try {
+      const waId = await deliverOutboundText({
+        sessionId: session.id,
+        organizationId: session.organizationId,
+        credentials,
+        toPhone: session.waContactPhone,
+        body,
+      });
+      await recordOutboundAgentMessage({
+        sessionId: session.id,
+        organizationId: session.organizationId,
+        body,
+        sentByUserId: input.agentUserId,
+        waMessageId: waId,
+      });
+    } catch (err) {
+      console.error("whatsapp assign notify", session.id, err);
+    }
   }
 
   publishWhatsAppInboxEvent({
@@ -139,7 +190,9 @@ export async function closeChatSession(input: {
       const body =
         "Gracias por contactarnos. La consulta quedó cerrada. Si necesitás otra cosa, volvé a escribirnos y el asistente te va a atender.";
       try {
-        const waId = await sendWhatsAppText({
+        const waId = await deliverOutboundText({
+          sessionId: session.id,
+          organizationId: session.organizationId,
           credentials,
           toPhone: session.waContactPhone,
           body,
@@ -209,7 +262,9 @@ export async function releaseChatSessionToBot(input: {
       const body =
         "La conversación volvió al asistente automático. Escribí *menu* o *hola* para ver las opciones.";
       try {
-        const waId = await sendWhatsAppText({
+        const waId = await deliverOutboundText({
+          sessionId: session.id,
+          organizationId: session.organizationId,
           credentials,
           toPhone: session.waContactPhone,
           body,
@@ -272,7 +327,9 @@ export async function sendAgentWhatsAppMessage(input: {
   let lastMessage = null;
 
   if (attachments.length === 0 && text) {
-    const waId = await sendWhatsAppText({
+    const waId = await deliverOutboundText({
+      sessionId: session.id,
+      organizationId: session.organizationId,
       credentials,
       toPhone: session.waContactPhone,
       body: text,

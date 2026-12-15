@@ -27,6 +27,8 @@ async function loadOrganizationRow(organizationId: string) {
         waAccessToken: true,
         waVerifyToken: true,
         waGraphApiVersion: true,
+        waOpenerTemplateName: true,
+        waOpenerTemplateLang: true,
       },
     });
   } catch {
@@ -99,6 +101,8 @@ export async function getWhatsAppSettings(
     waAccessToken?: string | null;
     waVerifyToken?: string | null;
     waGraphApiVersion?: string | null;
+    waOpenerTemplateName?: string | null;
+    waOpenerTemplateLang?: string | null;
   } | null;
 
   return {
@@ -111,6 +115,8 @@ export async function getWhatsAppSettings(
       hasVerifyToken: Boolean(orgRow?.waVerifyToken?.trim()),
       webhookUrl: getWhatsAppWebhookUrl(),
       graphApiVersion: orgRow?.waGraphApiVersion ?? "v21.0",
+      waOpenerTemplateName: orgRow?.waOpenerTemplateName ?? null,
+      waOpenerTemplateLang: orgRow?.waOpenerTemplateLang ?? "es_AR",
     },
     agents: members.map((m) => {
       const row = m as typeof m & {

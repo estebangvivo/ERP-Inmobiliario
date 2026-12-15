@@ -842,6 +842,9 @@ model Organization {
   /// Token de verificación del webhook (el mismo que cargás en Meta).
   waVerifyToken            String?
   waGraphApiVersion        String?                 @default("v21.0")
+  /// Plantilla de Meta para escribir primero (fuera de las 24 h). El cuerpo debe tener {{1}}.
+  waOpenerTemplateName     String?
+  waOpenerTemplateLang     String?                 @default("es_AR")
 
   @@map("organizations")
 }

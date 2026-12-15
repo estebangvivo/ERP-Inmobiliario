@@ -32,6 +32,8 @@ type ThreadSession = {
   botPayload?: BotPayload | null;
   leadId: string | null;
   leadName: string | null;
+  customerWindowOpen?: boolean;
+  hasOpenerTemplate?: boolean;
 };
 
 function QualificationCard({
@@ -261,9 +263,13 @@ export function ChatThread({
         placeholder={
           replyDisabled
             ? "Solo el agente asignado puede responder"
-            : session.status === "BOT_ACTIVE"
-              ? "Escribí para tomar el chat (el bot deja de contestar)…"
-              : "Escribí un mensaje…"
+            : session.customerWindowOpen === false
+              ? session.hasOpenerTemplate
+                ? "Esta persona no escribió en 24 h: se envía con la plantilla de inicio"
+                : "Esta persona no te escribió en 24 h. Hace falta una plantilla en Configuración"
+              : session.status === "BOT_ACTIVE"
+                ? "Escribí para tomar el chat (el bot deja de contestar)…"
+                : "Escribí un mensaje…"
         }
         onSubmit={handleSubmit}
       />

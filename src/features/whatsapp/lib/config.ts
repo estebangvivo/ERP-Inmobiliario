@@ -95,6 +95,33 @@ export async function getOrganizationWhatsAppConfig(
   }
 }
 
+export async function getWhatsAppOpenerTemplate(
+  organizationId: string,
+): Promise<{ name: string; language: string } | null> {
+  let name: string | undefined;
+  let language: string | undefined;
+  try {
+    const org = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: {
+        waOpenerTemplateName: true,
+        waOpenerTemplateLang: true,
+      },
+    });
+    name = org?.waOpenerTemplateName?.trim() || undefined;
+    language = org?.waOpenerTemplateLang?.trim() || undefined;
+  } catch {
+    name = undefined;
+  }
+  name = name || readEnv("WHATSAPP_OPENER_TEMPLATE");
+  if (!name) return null;
+  return {
+    name,
+    language:
+      language || readEnv("WHATSAPP_OPENER_TEMPLATE_LANG") || "es_AR",
+  };
+}
+
 export async function isWhatsAppConfiguredForOrg(
   organizationId: string,
 ): Promise<boolean> {

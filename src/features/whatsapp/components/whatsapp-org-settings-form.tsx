@@ -143,6 +143,12 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
   const [routingMode, setRoutingMode] = useState<WhatsAppRoutingMode>(
     org.routingMode,
   );
+  const [waOpenerTemplateName, setWaOpenerTemplateName] = useState(
+    org.waOpenerTemplateName ?? "",
+  );
+  const [waOpenerTemplateLang, setWaOpenerTemplateLang] = useState(
+    org.waOpenerTemplateLang ?? "es_AR",
+  );
 
   function save() {
     setError(null);
@@ -154,6 +160,8 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
         waPhoneNumberId: waPhoneNumberId.trim() || null,
         waDisplayPhone: waDisplayPhone.trim() || null,
         routingMode,
+        waOpenerTemplateName: waOpenerTemplateName.trim() || null,
+        waOpenerTemplateLang: waOpenerTemplateLang.trim() || "es_AR",
       });
       if (!result.ok) {
         setError(result.error ?? "Error al guardar.");
@@ -292,6 +300,28 @@ export function WhatsAppOrgSettingsForm({ org }: { org: WhatsAppOrgConfig }) {
               <p className="text-xs text-[var(--muted-foreground)]">
                 Debe coincidir con el token que cargás en el webhook de Meta.
               </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="waOpenerTemplateName">Plantilla para escribir primero</Label>
+              <Input
+                id="waOpenerTemplateName"
+                value={waOpenerTemplateName}
+                onChange={(e) => setWaOpenerTemplateName(e.target.value)}
+                placeholder="inicio_conversacion"
+              />
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Nombre exacto de una plantilla aprobada en Meta. El cuerpo tiene que ser solo {"{{1}}"} para mandar el texto que escribas.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="waOpenerTemplateLang">Idioma de la plantilla</Label>
+              <Input
+                id="waOpenerTemplateLang"
+                value={waOpenerTemplateLang}
+                onChange={(e) => setWaOpenerTemplateLang(e.target.value)}
+                placeholder="es_AR"
+              />
             </div>
 
             <div className="space-y-2 sm:col-span-2">

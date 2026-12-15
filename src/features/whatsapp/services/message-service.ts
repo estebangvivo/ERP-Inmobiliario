@@ -166,6 +166,23 @@ export async function recordOutboundAgentMessage(input: {
   return message;
 }
 
+const CUSTOMER_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** True si el cliente escribió en las últimas 24 h (ventana de texto libre de Meta). */
+export async function isCustomerCareWindowOpen(sessionId: string): Promise<boolean> {
+  const last = await prisma.whatsAppMessage.findFirst({
+    where: {
+      sessionId,
+      direction: "INBOUND",
+      senderType: "CUSTOMER",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  if (!last) return false;
+  return Date.now() - last.createdAt.getTime() < CUSTOMER_WINDOW_MS;
+}
+
 export async function listSessionMessages(sessionId: string, organizationId: string) {
   // No traemos mediaData acá: se sirve on-demand por /api/media/whatsapp-messages/[id].
   return prisma.whatsAppMessage.findMany({

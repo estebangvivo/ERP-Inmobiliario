@@ -7,16 +7,22 @@ import {
   closeChatSession,
   releaseChatSessionToBot,
   sendAgentWhatsAppMessage,
+  WINDOW_CLOSED_MESSAGE,
 } from "@/features/whatsapp/services/handoff-service";
 import {
+  isCustomerCareWindowOpen,
   listSessionMessages,
   mapMessageRow,
 } from "@/features/whatsapp/services/message-service";
 import {
+  getOrganizationWhatsAppConfig,
+  getWhatsAppOpenerTemplate,
+} from "@/features/whatsapp/lib/config";
+import {
   getSessionForOrg,
   listInboxSessions,
 } from "@/features/whatsapp/services/session-service";
-import { getOrganizationWhatsAppConfig } from "@/features/whatsapp/lib/config";
+import { WhatsAppApiError } from "@/features/whatsapp/lib/meta-client";
 import { startBotConversation } from "@/features/whatsapp/lib/bot-flow";
 import { parseBotPayload } from "@/features/whatsapp/lib/lead-sync";
 import { listWhatsAppEligibleAgents } from "@/features/whatsapp/services/agent-eligibility";
@@ -58,7 +64,11 @@ export async function getWhatsAppThreadAction(sessionId: string) {
   } catch (err) {
     console.warn("whatsapp media recovery batch failed", sessionId, err);
   }
-  const messages = await listSessionMessages(sessionId, session.organizationId);
+  const [messages, customerWindowOpen, openerTemplate] = await Promise.all([
+    listSessionMessages(sessionId, session.organizationId),
+    isCustomerCareWindowOpen(sessionId),
+    getWhatsAppOpenerTemplate(session.organizationId),
+  ]);
   return {
     session: {
       id: chat.id,
@@ -72,6 +82,8 @@ export async function getWhatsAppThreadAction(sessionId: string) {
       leadId: chat.leadId,
       leadName: chat.lead?.name ?? null,
       leadStatus: chat.lead?.status ?? null,
+      customerWindowOpen,
+      hasOpenerTemplate: openerTemplate !== null,
     },
     messages: messages.map(mapMessageRow),
   };
@@ -128,6 +140,12 @@ export async function sendWhatsAppReplyAction(
     }
     if (msg.includes("supera el límite") || msg.includes("no permitido")) {
       return { ok: false, error: msg };
+    }
+    if (msg === "WINDOW_CLOSED") {
+      return { ok: false, error: WINDOW_CLOSED_MESSAGE };
+    }
+    if (err instanceof WhatsAppApiError) {
+      return { ok: false, error: err.message };
     }
     return { ok: false, error: "No se pudo enviar el mensaje." };
   }

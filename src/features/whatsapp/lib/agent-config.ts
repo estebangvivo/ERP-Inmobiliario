@@ -27,6 +27,8 @@ export type WhatsAppOrgConfig = {
   hasVerifyToken: boolean;
   webhookUrl: string;
   graphApiVersion: string;
+  waOpenerTemplateName: string | null;
+  waOpenerTemplateLang: string | null;
 };
 
 export const WHATSAPP_ROUTING_MODE_LABELS: Record<WhatsAppRoutingMode, string> = {

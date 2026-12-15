@@ -28,6 +28,8 @@ type ThreadData = {
     botPayload: BotPayload | null;
     leadId: string | null;
     leadName: string | null;
+    customerWindowOpen?: boolean;
+    hasOpenerTemplate?: boolean;
   };
   messages: MessageListItem[];
 };

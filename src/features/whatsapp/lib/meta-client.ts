@@ -4,6 +4,7 @@ export class WhatsAppApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: number,
     readonly details?: unknown,
   ) {
     super(message);
@@ -11,10 +12,7 @@ export class WhatsAppApiError extends Error {
   }
 }
 
-function metaErrorMessage(
-  data: unknown,
-  fallback: string,
-): string {
+function metaErrorMessage(data: unknown, fallback: string): string {
   const err = (data as { error?: Record<string, unknown> } | null)?.error;
   if (!err || typeof err !== "object") return fallback;
   const userMsg =
@@ -31,6 +29,19 @@ function metaErrorMessage(
   if (userMsg) return `${userMsg}${code}${sub}`;
   if (message) return `${message}${code}${sub}`;
   return fallback;
+}
+
+/** Meta bloquea texto libre si el cliente no escribió en las últimas 24 h. */
+export function isReengagementError(err: unknown): boolean {
+  if (!(err instanceof WhatsAppApiError)) return false;
+  if (err.code === 131047 || err.code === 470) return true;
+  const text = err.message.toLowerCase();
+  return (
+    text.includes("re-engagement") ||
+    text.includes("24 hour") ||
+    text.includes("24 hours") ||
+    text.includes("customer care window")
+  );
 }
 
 type SendTextInput = {
@@ -69,14 +80,23 @@ async function postMessage(
   );
 
   const data = (await res.json().catch(() => ({}))) as {
-    error?: { message?: string; code?: number };
+    error?: {
+      message?: string;
+      code?: number;
+      error_data?: { details?: string };
+    };
     messages?: Array<{ id: string }>;
   };
 
   if (!res.ok) {
+    const details = data.error?.error_data?.details;
+    const message = [metaErrorMessage(data, ""), details]
+      .filter(Boolean)
+      .join(" — ");
     throw new WhatsAppApiError(
-      metaErrorMessage(data, `WhatsApp API error ${res.status}`),
+      message || `WhatsApp API error ${res.status}`,
       res.status,
+      data.error?.code,
       data,
     );
   }
@@ -132,6 +152,64 @@ export async function sendWhatsAppText({
   throw lastError instanceof Error
     ? lastError
     : new WhatsAppApiError("No se pudo enviar el mensaje de WhatsApp", 500);
+}
+
+/** Texto de plantilla: Meta no admite saltos de línea ni más de 1024 caracteres. */
+export function sanitizeTemplateParam(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 1024);
+}
+
+export async function sendWhatsAppTemplate({
+  credentials,
+  toPhone,
+  templateName,
+  languageCode,
+  bodyParameters = [],
+}: {
+  credentials: WhatsAppCredentials;
+  toPhone: string;
+  templateName: string;
+  languageCode: string;
+  bodyParameters?: string[];
+}): Promise<string | null> {
+  const candidates = phoneCandidates(toPhone);
+  let lastError: unknown;
+  const components =
+    bodyParameters.length > 0
+      ? [
+          {
+            type: "body",
+            parameters: bodyParameters.map((text) => ({
+              type: "text",
+              text: sanitizeTemplateParam(text),
+            })),
+          },
+        ]
+      : undefined;
+
+  for (const to of candidates) {
+    try {
+      const data = await postMessage(credentials, {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: languageCode },
+          ...(components ? { components } : {}),
+        },
+      });
+      return data.messages?.[0]?.id ?? null;
+    } catch (err) {
+      lastError = err;
+      console.warn("whatsapp send template failed for", to, err);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new WhatsAppApiError("No se pudo enviar la plantilla de WhatsApp", 500);
 }
 
 export async function sendWhatsAppButtons({

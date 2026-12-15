@@ -30,6 +30,8 @@ const orgSettingsSchema = z.object({
   waDisplayPhone: z.string().trim().max(40).optional().nullable(),
   routingMode: z.enum(["MANUAL", "ROUND_ROBIN", "LEAST_BUSY"]),
   graphApiVersion: z.string().trim().max(16).optional(),
+  waOpenerTemplateName: z.string().trim().max(64).optional().nullable(),
+  waOpenerTemplateLang: z.string().trim().max(16).optional().nullable(),
 });
 
 const agentRowSchema = z.object({
@@ -98,6 +100,9 @@ export async function updateWhatsAppOrgSettingsAction(
       waDisplayPhone,
       waRoutingMode: parsed.data.routingMode,
       waGraphApiVersion: parsed.data.graphApiVersion?.trim() || "v21.0",
+      waOpenerTemplateName: parsed.data.waOpenerTemplateName?.trim() || null,
+      waOpenerTemplateLang:
+        parsed.data.waOpenerTemplateLang?.trim() || "es_AR",
     };
     if (accessToken) data.waAccessToken = accessToken;
     if (verifyToken) data.waVerifyToken = verifyToken;

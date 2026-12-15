@@ -55,6 +55,7 @@ type PropertyFormProps = {
         rentCurrency: Currency | null;
         address: string;
         city: string;
+        neighborhood: string | null;
         province: string | null;
         rooms: number | null;
         bathrooms: number | null;
@@ -241,6 +242,15 @@ export function PropertyForm(props: PropertyFormProps) {
         <div className="space-y-2">
           <Label htmlFor="city">Ciudad</Label>
           <Input id="city" name="city" defaultValue={p?.city} required />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="neighborhood">Barrio</Label>
+          <Input
+            id="neighborhood"
+            name="neighborhood"
+            defaultValue={p?.neighborhood ?? ""}
+            placeholder="Ej. Ameghino"
+          />
         </div>
         <div className="space-y-2">
           <Label htmlFor="province">Provincia</Label>

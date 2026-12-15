@@ -2,7 +2,11 @@
 
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
-import type { VisitBookingStatus, VisitOutcome } from "@prisma/client";
+import type {
+  VisitBookingStatus,
+  VisitCallReminderStatus,
+  VisitOutcome,
+} from "@prisma/client";
 import { listInamoviblesForYears, persistEnabledHolidays } from "@/lib/ar-holidays";
 import { formatDateOnly } from "@/lib/dates";
 import { excludePlatformSuperadminFromUser } from "@/features/auth/lib/platform-admin";
@@ -351,6 +355,15 @@ export async function bookPropertyVisitAction(
   });
 }
 
+export type VisitCallReminderInfo = {
+  id: string;
+  dateKey: string;
+  note: string | null;
+  status: VisitCallReminderStatus;
+  assigneeId: string | null;
+  assignee: { id: string; name: string } | null;
+};
+
 export type VisitBookingRow = {
   id: string;
   startsAt: Date;
@@ -364,6 +377,7 @@ export type VisitBookingRow = {
   assigneeId: string | null;
   property: { id: string; title: string; slug: string };
   assignee: { id: string; name: string } | null;
+  callReminder: VisitCallReminderInfo | null;
 };
 
 export type VisitStaffOption = {
@@ -403,8 +417,127 @@ export async function listOrganizationVisitBookings(): Promise<
     include: {
       property: { select: { id: true, title: true, slug: true } },
       assignee: { select: { id: true, name: true } },
+      callReminder: {
+        select: {
+          id: true,
+          dateKey: true,
+          note: true,
+          status: true,
+          assigneeId: true,
+          assignee: { select: { id: true, name: true } },
+        },
+      },
     },
   });
+}
+
+const MAX_CALL_NOTE_LENGTH = 500;
+
+async function assertVisitStaff(
+  organizationId: string,
+  userId: string,
+): Promise<boolean> {
+  const member = await prisma.organizationMember.findFirst({
+    where: {
+      organizationId,
+      userId,
+      role: { in: ["ADMIN", "AGENT"] },
+      user: {
+        isActive: true,
+        ...excludePlatformSuperadminFromUser(),
+      },
+    },
+    select: { id: true },
+  });
+  return Boolean(member);
+}
+
+export async function saveVisitCallReminderAction(
+  bookingId: string,
+  input: { dateKey: string; note: string; assigneeId: string | null },
+): Promise<VisitActionResult> {
+  const session = await requireModule("consultas");
+  const booking = await prisma.propertyVisitBooking.findFirst({
+    where: { id: bookingId, organizationId: session.organizationId },
+    select: { id: true },
+  });
+  if (!booking) return { ok: false, error: "Reserva no encontrada." };
+
+  const dateKey = input.dateKey.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    return { ok: false, error: "Elegí una fecha para la llamada." };
+  }
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year!, month! - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month! - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return { ok: false, error: "La fecha de la llamada no es válida." };
+  }
+
+  const note = input.note.trim();
+  if (note.length > MAX_CALL_NOTE_LENGTH) {
+    return {
+      ok: false,
+      error: `La nota no puede superar ${MAX_CALL_NOTE_LENGTH} caracteres.`,
+    };
+  }
+
+  const assigneeId = input.assigneeId?.trim() || session.user.id;
+  if (!(await assertVisitStaff(session.organizationId, assigneeId))) {
+    return { ok: false, error: "Esa persona no puede quedar a cargo de la llamada." };
+  }
+
+  await prisma.visitCallReminder.upsert({
+    where: { bookingId },
+    create: {
+      organizationId: session.organizationId,
+      bookingId,
+      dateKey,
+      note: note || null,
+      assigneeId,
+      createdById: session.user.id,
+      status: "OPEN",
+    },
+    update: {
+      dateKey,
+      note: note || null,
+      assigneeId,
+      status: "OPEN",
+      completedAt: null,
+    },
+  });
+
+  revalidatePath("/visitas");
+  revalidatePath("/dashboard");
+  return { ok: true };
+}
+
+export async function completeVisitCallReminderAction(
+  bookingId: string,
+): Promise<VisitActionResult> {
+  const session = await requireModule("consultas");
+  const reminder = await prisma.visitCallReminder.findFirst({
+    where: {
+      bookingId,
+      organizationId: session.organizationId,
+      status: "OPEN",
+    },
+    select: { id: true },
+  });
+  if (!reminder) {
+    return { ok: false, error: "No hay una llamada pendiente en esa visita." };
+  }
+
+  await prisma.visitCallReminder.update({
+    where: { id: reminder.id },
+    data: { status: "DONE", completedAt: new Date() },
+  });
+  revalidatePath("/visitas");
+  revalidatePath("/dashboard");
+  return { ok: true };
 }
 
 export async function updateVisitBookingStatusAction(

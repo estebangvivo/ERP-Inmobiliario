@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { PageHeader } from "@/components/erp/page-chrome";
+import { PropertyFolderPanel } from "@/components/erp/property-folder-panel";
 import { PropertyForm } from "@/components/erp/property-form";
 import { PropertyImagesManager } from "@/components/erp/property-images-manager";
 import { Button } from "@/components/ui/button";
@@ -14,11 +15,13 @@ export default async function EditPropiedadPage({ params }: { params: Params }) 
   const session = await requireStaff();
   const { id } = await params;
 
-  const [property, owners, units] = await Promise.all([
-    prisma.property.findUnique({
-      where: { id },
+  const [property, owners, units, staff] = await Promise.all([
+    prisma.property.findFirst({
+      where: { id, organizationId: session.organizationId },
       include: {
         ownerships: true,
+        callReminder: true,
+        purchaseOffers: { orderBy: { createdAt: "desc" } },
         images: {
           omit: { data: true },
           orderBy: [{ isCover: "desc" }, { sortOrder: "asc" }],
@@ -28,8 +31,18 @@ export default async function EditPropiedadPage({ params }: { params: Params }) 
     }),
     listOrgPeople(session.organizationId, ["OWNER"]),
     prisma.unit.findMany({
+      where: { complex: { organizationId: session.organizationId } },
       include: { complex: true, property: true },
       orderBy: [{ complex: { name: "asc" } }, { code: "asc" }],
+    }),
+    prisma.organizationMember.findMany({
+      where: {
+        organizationId: session.organizationId,
+        role: { in: ["ADMIN", "AGENT"] },
+        user: { isActive: true },
+      },
+      select: { user: { select: { id: true, name: true } } },
+      orderBy: { user: { name: "asc" } },
     }),
   ]);
 
@@ -64,6 +77,33 @@ export default async function EditPropiedadPage({ params }: { params: Params }) 
         }
       />
 
+      <PropertyFolderPanel
+        propertyId={property.id}
+        currentUserId={session.user.id}
+        staff={staff.map((member) => member.user)}
+        reminder={
+          property.callReminder
+            ? {
+                dateKey: property.callReminder.dateKey,
+                note: property.callReminder.note,
+                assigneeId: property.callReminder.assigneeId,
+                status: property.callReminder.status,
+              }
+            : null
+        }
+        offers={property.purchaseOffers.map((offer) => ({
+          id: offer.id,
+          buyerName: offer.buyerName,
+          amount: offer.amount.toString(),
+          currency: offer.currency,
+          paymentTerms: offer.paymentTerms,
+          notes: offer.notes,
+          status: offer.status,
+          rejectionReason: offer.rejectionReason,
+          createdAt: offer.createdAt.toISOString(),
+        }))}
+      />
+
       <PropertyImagesManager propertyId={property.id} images={property.images} />
 
       <PropertyForm
@@ -88,6 +128,7 @@ export default async function EditPropiedadPage({ params }: { params: Params }) 
           rentCurrency: property.rentCurrency,
           address: property.address,
           city: property.city,
+          neighborhood: property.neighborhood,
           province: property.province,
           rooms: property.rooms,
           bathrooms: property.bathrooms,

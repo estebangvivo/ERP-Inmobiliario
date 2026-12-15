@@ -57,7 +57,7 @@ export function ErpShell({
       enabled={enableMessageNotifications}
       initialDeskUnread={initialDeskUnread}
     >
-      <div className="flex h-screen overflow-hidden bg-[var(--background)]">
+      <div className="flex h-screen overflow-hidden bg-[var(--background)] print:h-auto print:overflow-visible">
         <PresenceHeartbeat />
         <button
           type="button"
@@ -71,7 +71,7 @@ export function ErpShell({
 
         <div
           className={cn(
-            "fixed inset-y-0 left-0 z-40 w-[min(18rem,88vw)] shrink-0 transition-transform duration-200 ease-out md:static md:z-auto md:w-64 md:translate-x-0",
+            "fixed inset-y-0 left-0 z-40 w-[min(18rem,88vw)] shrink-0 transition-transform duration-200 ease-out print:hidden md:static md:z-auto md:w-64 md:translate-x-0",
             mobileOpen ? "translate-x-0" : "-translate-x-full",
           )}
         >
@@ -87,11 +87,13 @@ export function ErpShell({
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <ErpHeader
-            menuOpen={mobileOpen}
-            onMenuToggle={() => setMobileOpen((v) => !v)}
-          />
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+          <div className="print:hidden">
+            <ErpHeader
+              menuOpen={mobileOpen}
+              onMenuToggle={() => setMobileOpen((v) => !v)}
+            />
+          </div>
+          <main className="flex-1 overflow-y-auto p-4 print:overflow-visible print:p-0 sm:p-6">{children}</main>
         </div>
       </div>
     </StaffMessageNotifications>

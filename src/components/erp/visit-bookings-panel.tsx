@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { VisitOutcome } from "@prisma/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   assignVisitBookingAction,
+  completeVisitCallReminderAction,
+  saveVisitCallReminderAction,
   updateVisitBookingFollowUpAction,
   updateVisitBookingStatusAction,
   type VisitBookingRow,
+  type VisitCallReminderInfo,
   type VisitStaffOption,
 } from "@/server/actions/visit-bookings";
 import { formatDateOnly } from "@/lib/dates";
@@ -215,14 +219,152 @@ function dayLabel(dateKey: string): string {
   return formatDateOnly(dateKey);
 }
 
+function openCallReminder(
+  booking: VisitBookingRow,
+): VisitCallReminderInfo | null {
+  return booking.callReminder?.status === "OPEN" ? booking.callReminder : null;
+}
+
+function CallReminderDialog({
+  booking,
+  staff,
+  currentUserId,
+  pending,
+  error,
+  onClose,
+  onSave,
+  onComplete,
+}: {
+  booking: VisitBookingRow;
+  staff: VisitStaffOption[];
+  currentUserId: string;
+  pending: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSave: (input: {
+    dateKey: string;
+    note: string;
+    assigneeId: string;
+  }) => void;
+  onComplete: () => void;
+}) {
+  const open = openCallReminder(booking);
+  const [dateKey, setDateKey] = useState(open?.dateKey ?? "");
+  const [note, setNote] = useState(open?.note ?? "");
+  const [assigneeId, setAssigneeId] = useState(
+    open?.assigneeId ?? booking.assigneeId ?? currentUserId,
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Recordatorio de llamada"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-lg space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-lg">
+        <div>
+          <h3 className="font-semibold">
+            {open ? "Reprogramar llamada" : "Recordar llamada"}
+          </h3>
+          <p className="text-sm text-[var(--muted-foreground)]">
+            {booking.property.title} · {booking.name}
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="call-date" className="text-sm font-medium">
+            Fecha
+          </label>
+          <Input
+            id="call-date"
+            type="date"
+            value={dateKey}
+            onChange={(e) => setDateKey(e.target.value)}
+            autoFocus
+          />
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="call-note" className="text-sm font-medium">
+            Nota
+          </label>
+          <Textarea
+            id="call-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={500}
+            rows={3}
+            placeholder="Preguntar si le gustó y si quiere reserva"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="call-assignee" className="text-sm font-medium">
+            Quién llama
+          </label>
+          <Select
+            id="call-assignee"
+            value={assigneeId}
+            onChange={(e) => setAssigneeId(e.target.value)}
+          >
+            {staff.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Es un aviso interno. No se le envía nada al cliente.
+          </p>
+        </div>
+
+        {error ? (
+          <p className="text-sm text-[var(--destructive)]">{error}</p>
+        ) : null}
+
+        <div className="flex flex-wrap justify-end gap-2">
+          {open ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={onComplete}
+            >
+              Marcar hecha
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            disabled={pending || !dateKey}
+            onClick={() => onSave({ dateKey, note, assigneeId })}
+          >
+            {pending ? "Guardando…" : "Guardar"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function VisitBookingsPanel({
   bookings,
   staff,
   schedule,
+  currentUserId,
+  initialReminderBookingId = null,
 }: {
   bookings: VisitBookingRow[];
   staff: VisitStaffOption[];
   schedule: VisitScheduleConfig;
+  currentUserId: string;
+  initialReminderBookingId?: string | null;
 }) {
   const [view, setView] = useState<ViewMode>("list");
   const [weekAnchor, setWeekAnchor] = useState(() => new Date());
@@ -230,8 +372,14 @@ export function VisitBookingsPanel({
   const router = useRouter();
   const [detailId, setDetailId] = useState<string | null>(null);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [reminderId, setReminderId] = useState<string | null>(null);
+  const [reminderError, setReminderError] = useState<string | null>(null);
+  const openedFromQuery = useRef(false);
   const detailBooking = detailId
     ? (bookings.find((b) => b.id === detailId) ?? null)
+    : null;
+  const reminderBooking = reminderId
+    ? (bookings.find((b) => b.id === reminderId) ?? null)
     : null;
 
   useEffect(() => {
@@ -239,6 +387,15 @@ export function VisitBookingsPanel({
       setView("calendar");
     }
   }, []);
+
+  useEffect(() => {
+    if (openedFromQuery.current || !initialReminderBookingId) return;
+    if (bookings.some((b) => b.id === initialReminderBookingId)) {
+      openedFromQuery.current = true;
+      setReminderId(initialReminderBookingId);
+      setReminderError(null);
+    }
+  }, [bookings, initialReminderBookingId]);
 
   function setOutcome(id: string, outcome: VisitOutcome | null) {
     startTransition(async () => {
@@ -301,6 +458,40 @@ export function VisitBookingsPanel({
     });
   }
 
+  function openReminder(id: string) {
+    setReminderError(null);
+    setReminderId(id);
+  }
+
+  function saveReminder(
+    id: string,
+    input: { dateKey: string; note: string; assigneeId: string },
+  ) {
+    startTransition(async () => {
+      const result = await saveVisitCallReminderAction(id, input);
+      if (!result.ok) {
+        setReminderError(result.error);
+        return;
+      }
+      setReminderError(null);
+      setReminderId(null);
+      router.refresh();
+    });
+  }
+
+  function completeReminder(id: string) {
+    startTransition(async () => {
+      const result = await completeVisitCallReminderAction(id);
+      if (!result.ok) {
+        setReminderError(result.error);
+        return;
+      }
+      setReminderError(null);
+      setReminderId(null);
+      router.refresh();
+    });
+  }
+
   function shiftWeek(delta: number) {
     setWeekAnchor((prev) => {
       const next = new Date(prev);
@@ -324,6 +515,35 @@ export function VisitBookingsPanel({
     }
     return map;
   }, [activeBookings]);
+
+  const todayKey = formatArtDateKey(new Date());
+  const callsByDay = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{
+        booking: VisitBookingRow;
+        reminder: VisitCallReminderInfo;
+        overdue: boolean;
+      }>
+    >();
+    const todayVisible = days.includes(todayKey);
+    for (const booking of bookings) {
+      const reminder = openCallReminder(booking);
+      if (!reminder) continue;
+      const overdue = reminder.dateKey < todayKey;
+      const column = days.includes(reminder.dateKey)
+        ? reminder.dateKey
+        : overdue && todayVisible
+          ? todayKey
+          : null;
+      if (!column) continue;
+      const list = map.get(column) ?? [];
+      list.push({ booking, reminder, overdue });
+      map.set(column, list);
+    }
+    return map;
+  }, [bookings, days, todayKey]);
+  const hasCallsThisWeek = days.some((dk) => (callsByDay.get(dk)?.length ?? 0) > 0);
 
   return (
     <div className="space-y-4">
@@ -395,6 +615,70 @@ export function VisitBookingsPanel({
               </tr>
             </thead>
             <tbody>
+              {hasCallsThisWeek ? (
+                <tr className="align-top">
+                  <td className="border-b border-[var(--border)] px-2 py-2 font-medium text-amber-800">
+                    Llamadas
+                  </td>
+                  {days.map((dk) => {
+                    const calls = callsByDay.get(dk) ?? [];
+                    return (
+                      <td
+                        key={dk}
+                        className="min-w-[120px] border-b border-l border-[var(--border)] bg-amber-50/60 p-1.5"
+                      >
+                        <div className="space-y-1">
+                          {calls.map(({ booking, reminder, overdue }) => (
+                            <div
+                              key={reminder.id}
+                              className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5"
+                            >
+                              <p className="line-clamp-1 font-medium">
+                                Llamar · {booking.name}
+                              </p>
+                              <p className="line-clamp-1 text-[var(--muted-foreground)]">
+                                {booking.property.title}
+                              </p>
+                              {overdue ? (
+                                <p className="text-[11px] font-medium text-amber-800">
+                                  Atrasada del {formatDateOnly(reminder.dateKey)}
+                                </p>
+                              ) : null}
+                              {reminder.note ? (
+                                <p className="line-clamp-2 text-[11px] text-[var(--muted-foreground)]">
+                                  {reminder.note}
+                                </p>
+                              ) : null}
+                              {reminder.assignee ? (
+                                <p className="line-clamp-1 text-[11px]">
+                                  {reminder.assignee.name}
+                                </p>
+                              ) : null}
+                              <div className="mt-1 flex gap-2">
+                                <button
+                                  type="button"
+                                  className="text-[var(--primary)] underline"
+                                  disabled={pending}
+                                  onClick={() => completeReminder(booking.id)}
+                                >
+                                  Hecha
+                                </button>
+                                <button
+                                  type="button"
+                                  className="text-[var(--primary)] underline"
+                                  onClick={() => openReminder(booking.id)}
+                                >
+                                  Reprogramar
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ) : null}
               {slotRows.map((slot) => (
                 <tr key={slot.timeLabel} className="align-top">
                   <td className="border-b border-[var(--border)] px-2 py-2 font-medium text-[var(--muted-foreground)]">
@@ -446,12 +730,30 @@ export function VisitBookingsPanel({
                                   ✓ Derivó en {OUTCOME_LABEL[b.outcome].toLowerCase()}
                                 </p>
                               ) : null}
+                              {openCallReminder(b) ? (
+                                <p className="mt-1 line-clamp-2 text-[11px] font-medium text-amber-800">
+                                  Llamar el{" "}
+                                  {formatDateOnly(openCallReminder(b)!.dateKey)}
+                                  {openCallReminder(b)!.note
+                                    ? ` · ${openCallReminder(b)!.note}`
+                                    : ""}
+                                </p>
+                              ) : null}
                               <button
                                 type="button"
-                                className="mt-1 text-[var(--primary)] underline"
+                                className="mt-1 block text-left text-[var(--primary)] underline"
                                 onClick={() => openFollowUp(b.id)}
                               >
                                 {b.comments ? "Ver comentarios" : "Comentarios / negocio"}
+                              </button>
+                              <button
+                                type="button"
+                                className="mt-0.5 block text-left text-[var(--primary)] underline"
+                                onClick={() => openReminder(b.id)}
+                              >
+                                {openCallReminder(b)
+                                  ? "Reprogramar llamada"
+                                  : "Recordar llamada"}
                               </button>
                             </div>
                           ))}
@@ -502,6 +804,14 @@ export function VisitBookingsPanel({
                       {b.email}
                       {b.phone ? ` · ${b.phone}` : ""}
                     </p>
+                    {openCallReminder(b) ? (
+                      <p className="text-xs font-medium text-amber-800">
+                        Llamar el {formatDateOnly(openCallReminder(b)!.dateKey)}
+                        {openCallReminder(b)!.note
+                          ? ` · ${openCallReminder(b)!.note}`
+                          : ""}
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-4 py-3">
                     <Select
@@ -549,6 +859,23 @@ export function VisitBookingsPanel({
                       >
                         {b.comments ? "Comentarios •" : "Comentarios"}
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openReminder(b.id)}
+                      >
+                        {openCallReminder(b) ? "Reprogramar llamada" : "Recordar llamada"}
+                      </Button>
+                      {openCallReminder(b) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={pending}
+                          onClick={() => completeReminder(b.id)}
+                        >
+                          Llamada hecha
+                        </Button>
+                      ) : null}
                       {b.status === "RESERVED" ? (
                         <>
                           <Button
@@ -578,6 +905,10 @@ export function VisitBookingsPanel({
         </div>
       )}
 
+      {reminderError && !reminderBooking ? (
+        <p className="text-sm text-[var(--destructive)]">{reminderError}</p>
+      ) : null}
+
       {detailBooking ? (
         <FollowUpDialog
           key={detailBooking.id}
@@ -586,6 +917,20 @@ export function VisitBookingsPanel({
           error={followUpError}
           onClose={() => setDetailId(null)}
           onSave={(input) => saveFollowUp(detailBooking.id, input)}
+        />
+      ) : null}
+
+      {reminderBooking ? (
+        <CallReminderDialog
+          key={`${reminderBooking.id}-${reminderBooking.callReminder?.id ?? "new"}-${reminderBooking.callReminder?.dateKey ?? ""}`}
+          booking={reminderBooking}
+          staff={staff}
+          currentUserId={currentUserId}
+          pending={pending}
+          error={reminderError}
+          onClose={() => setReminderId(null)}
+          onSave={(input) => saveReminder(reminderBooking.id, input)}
+          onComplete={() => completeReminder(reminderBooking.id)}
         />
       ) : null}
     </div>

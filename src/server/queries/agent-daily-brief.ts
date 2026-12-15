@@ -7,6 +7,7 @@ import {
   buildTasks,
   buildTimelineToday,
   type AgentBriefBill,
+  type AgentBriefCall,
   type AgentBriefContract,
   type AgentBriefLead,
   type AgentBriefVisit,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/agent-daily-brief-shared";
 
 export type {
+  AgentBriefCall,
   AgentBriefVisit,
   AgentBriefLead,
   AgentBriefBill,
@@ -90,6 +92,8 @@ export async function getAgentDailyBrief(
     organization,
     visitsTodayRaw,
     visitsTomorrowRaw,
+    propertyCallsRaw,
+    callRemindersRaw,
     pendingLeadsRaw,
     overdueBillsRaw,
     expiringContractsRaw,
@@ -120,6 +124,47 @@ export async function getAgentDailyBrief(
       },
       select: visitSelect,
       orderBy: { startsAt: "asc" },
+      take: MAX_ITEMS,
+    }),
+    prisma.propertyCallReminder.findMany({
+      where: {
+        organizationId,
+        status: "OPEN",
+        dateKey: { lte: todayKey },
+      },
+      select: {
+        id: true,
+        propertyId: true,
+        dateKey: true,
+        note: true,
+        assigneeId: true,
+        assignee: { select: { name: true } },
+        property: { select: { title: true } },
+      },
+      orderBy: { dateKey: "asc" },
+      take: MAX_ITEMS,
+    }),
+    prisma.visitCallReminder.findMany({
+      where: {
+        organizationId,
+        status: "OPEN",
+        dateKey: { lte: todayKey },
+      },
+      select: {
+        id: true,
+        bookingId: true,
+        dateKey: true,
+        note: true,
+        assigneeId: true,
+        assignee: { select: { name: true } },
+        booking: {
+          select: {
+            name: true,
+            property: { select: { title: true } },
+          },
+        },
+      },
+      orderBy: { dateKey: "asc" },
       take: MAX_ITEMS,
     }),
     prisma.lead.findMany({
@@ -202,6 +247,35 @@ export async function getAgentDailyBrief(
 
   const visitsToday = visitsTodayRaw.map(mapVisit);
   const visitsTomorrow = visitsTomorrowRaw.map(mapVisit);
+  const visitCalls: AgentBriefCall[] = callRemindersRaw.map((c) => ({
+    id: c.id,
+    bookingId: c.bookingId,
+    propertyId: null,
+    href: `/visitas?llamar=${c.bookingId}`,
+    dateKey: c.dateKey,
+    overdue: c.dateKey < todayKey,
+    note: c.note,
+    contactName: c.booking.name,
+    propertyTitle: c.booking.property.title,
+    assigneeId: c.assigneeId,
+    assigneeName: c.assignee?.name ?? null,
+  }));
+  const propertyCalls: AgentBriefCall[] = propertyCallsRaw.map((c) => ({
+    id: c.id,
+    bookingId: null,
+    propertyId: c.propertyId,
+    href: `/gestion/propiedades/${c.propertyId}`,
+    dateKey: c.dateKey,
+    overdue: c.dateKey < todayKey,
+    note: c.note,
+    contactName: c.property.title,
+    propertyTitle: c.property.title,
+    assigneeId: c.assigneeId,
+    assigneeName: c.assignee?.name ?? null,
+  }));
+  const callRemindersToday = [...propertyCalls, ...visitCalls]
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+    .slice(0, MAX_ITEMS);
 
   const pendingLeads: AgentBriefLead[] = pendingLeadsRaw.map((l) => ({
     id: l.id,
@@ -252,6 +326,7 @@ export async function getAgentDailyBrief(
 
   const tasks = buildTasks({
     visitsToday,
+    callRemindersToday,
     pendingLeads,
     overdueBills,
     expiringContracts,
@@ -261,6 +336,7 @@ export async function getAgentDailyBrief(
   const summaryLine = buildSummaryLine({
     visitsToday: visitsToday.length,
     unassignedVisits: visitsToday.filter((v) => v.unassigned).length,
+    callsToday: callRemindersToday.length,
     pendingLeads: pendingLeads.length,
     overdueBills: overdueBills.length,
     expiringContracts: expiringContracts.length,
@@ -269,6 +345,7 @@ export async function getAgentDailyBrief(
 
   const timelineToday = buildTimelineToday({
     visitsToday,
+    callRemindersToday,
     pendingLeads,
     overdueBills,
     openWorkOrders,
@@ -282,6 +359,7 @@ export async function getAgentDailyBrief(
     organizationName: organization?.name ?? "la inmobiliaria",
     visitsToday,
     visitsTomorrow,
+    callRemindersToday,
     pendingLeads,
     overdueBills,
     expiringContracts,

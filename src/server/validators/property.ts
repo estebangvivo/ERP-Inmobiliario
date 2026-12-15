@@ -25,6 +25,7 @@ export const propertyCreateSchema = z.object({
     ),
   address: z.string().min(3),
   city: z.string().min(2),
+  neighborhood: z.string().optional(),
   province: z.string().optional(),
   rooms: z.coerce.number().int().nonnegative().optional().or(z.literal("")),
   bathrooms: z.coerce.number().int().nonnegative().optional().or(z.literal("")),

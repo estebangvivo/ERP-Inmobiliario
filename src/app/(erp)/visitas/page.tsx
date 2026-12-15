@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/erp/page-chrome";
 import { VisitBookingsPanel } from "@/components/erp/visit-bookings-panel";
 import { VisitScheduleSettings } from "@/components/erp/visit-schedule-settings";
+import { requireModule } from "@/lib/session";
 import {
   getVisitScheduleSettings,
   listOrganizationVisitBookings,
@@ -9,11 +10,17 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function VisitasPage() {
-  const [bookings, staff, scheduleSettings] = await Promise.all([
+export default async function VisitasPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ llamar?: string }>;
+}) {
+  const [session, bookings, staff, scheduleSettings, params] = await Promise.all([
+    requireModule("consultas"),
     listOrganizationVisitBookings(),
     listVisitStaffOptions(),
     getVisitScheduleSettings(),
+    searchParams,
   ]);
 
   return (
@@ -27,6 +34,8 @@ export default async function VisitasPage() {
         bookings={bookings}
         staff={staff}
         schedule={scheduleSettings.schedule}
+        currentUserId={session.user.id}
+        initialReminderBookingId={params.llamar ?? null}
       />
     </div>
   );

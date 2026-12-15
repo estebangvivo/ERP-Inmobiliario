@@ -1,6 +1,20 @@
 import { formatMoney } from "@/lib/money";
 import type { Currency } from "@prisma/client";
 
+export type AgentBriefCall = {
+  id: string;
+  bookingId: string | null;
+  propertyId: string | null;
+  href: string;
+  dateKey: string;
+  overdue: boolean;
+  note: string | null;
+  contactName: string;
+  propertyTitle: string;
+  assigneeId: string | null;
+  assigneeName: string | null;
+};
+
 export type AgentBriefVisit = {
   id: string;
   startsAt: string;
@@ -60,6 +74,7 @@ export type AgentDailyTask = {
 
 export type AgentTimelineKind =
   | "visit"
+  | "call"
   | "lead"
   | "bill"
   | "work_order"
@@ -84,6 +99,7 @@ export type AgentDailyBrief = {
   organizationName: string;
   visitsToday: AgentBriefVisit[];
   visitsTomorrow: AgentBriefVisit[];
+  callRemindersToday: AgentBriefCall[];
   pendingLeads: AgentBriefLead[];
   overdueBills: AgentBriefBill[];
   expiringContracts: AgentBriefContract[];
@@ -97,6 +113,7 @@ const MAX_TASKS = 12;
 function buildSummaryLine(parts: {
   visitsToday: number;
   unassignedVisits: number;
+  callsToday: number;
   pendingLeads: number;
   overdueBills: number;
   expiringContracts: number;
@@ -110,6 +127,11 @@ function buildSummaryLine(parts: {
   }
   if (parts.unassignedVisits > 0) {
     bits.push(`${parts.unassignedVisits} sin agente asignado`);
+  }
+  if (parts.callsToday > 0) {
+    bits.push(
+      `${parts.callsToday} llamada${parts.callsToday === 1 ? "" : "s"} pendiente${parts.callsToday === 1 ? "" : "s"}`,
+    );
   }
   if (parts.pendingLeads > 0) {
     bits.push(
@@ -139,6 +161,7 @@ function buildSummaryLine(parts: {
 
 export function buildTimelineToday(input: {
   visitsToday: AgentBriefVisit[];
+  callRemindersToday: AgentBriefCall[];
   pendingLeads: AgentBriefLead[];
   overdueBills: AgentBriefBill[];
   openWorkOrders: AgentBriefWorkOrder[];
@@ -163,6 +186,23 @@ export function buildTimelineToday(input: {
       subtitle: v.name,
       href: "/visitas",
       refId: v.id,
+    });
+  }
+
+  for (const call of input.callRemindersToday) {
+    entries.push({
+      id: `timeline-call-${call.id}`,
+      kind: "call",
+      timeLabel: null,
+      sortAt: input.todayStartMs + 8 * 60 * 60 * 1000,
+      title: `Llamar · ${call.contactName}`,
+      subtitle: call.overdue
+        ? `${call.propertyTitle} · atrasada del ${call.dateKey.slice(8, 10)}/${call.dateKey.slice(5, 7)}`
+        : call.note
+          ? `${call.propertyTitle} · ${call.note}`
+          : call.propertyTitle,
+      href: call.href,
+      refId: call.id,
     });
   }
 
@@ -229,6 +269,7 @@ export function buildTimelineToday(input: {
 
 function buildTasks(input: {
   visitsToday: AgentBriefVisit[];
+  callRemindersToday: AgentBriefCall[];
   pendingLeads: AgentBriefLead[];
   overdueBills: AgentBriefBill[];
   expiringContracts: AgentBriefContract[];
@@ -249,6 +290,16 @@ function buildTasks(input: {
         : `Visita ${v.timeLabel} · ${v.propertyTitle}`,
       detail: v.name,
       href: "/visitas",
+    });
+  }
+
+  for (const call of input.callRemindersToday) {
+    tasks.push({
+      id: `call-${call.id}`,
+      priority: call.overdue ? 1 : 2,
+      label: `Llamar · ${call.contactName} · ${call.propertyTitle}`,
+      detail: call.note ?? (call.overdue ? "Atrasada" : "Hoy"),
+      href: call.href,
     });
   }
 
@@ -308,12 +359,16 @@ export function filterAgentBrief(
   const visitsTomorrow = brief.visitsTomorrow.filter(
     (v) => v.assigneeId === userId,
   );
+  const callRemindersToday = brief.callRemindersToday.filter(
+    (c) => c.assigneeId === userId,
+  );
   const pendingLeads = brief.pendingLeads.filter(
     (l) => l.assigneeId === userId,
   );
 
   const tasks = buildTasks({
     visitsToday,
+    callRemindersToday,
     pendingLeads,
     overdueBills: [],
     expiringContracts: [],
@@ -323,6 +378,7 @@ export function filterAgentBrief(
   const summaryLine = buildSummaryLine({
     visitsToday: visitsToday.length,
     unassignedVisits: 0,
+    callsToday: callRemindersToday.length,
     pendingLeads: pendingLeads.length,
     overdueBills: 0,
     expiringContracts: 0,
@@ -335,6 +391,7 @@ export function filterAgentBrief(
 
   const timelineToday = buildTimelineToday({
     visitsToday,
+    callRemindersToday,
     pendingLeads,
     overdueBills: [],
     openWorkOrders: [],
@@ -347,6 +404,7 @@ export function filterAgentBrief(
     summaryLine,
     visitsToday,
     visitsTomorrow,
+    callRemindersToday,
     pendingLeads,
     overdueBills: [],
     expiringContracts: [],

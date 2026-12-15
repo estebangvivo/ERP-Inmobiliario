@@ -14,12 +14,13 @@ import {
   Copy,
   FileText,
   MessageSquare,
+  Phone,
   Sparkles,
   UserPlus,
   Wrench,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -39,8 +40,11 @@ import {
   claimUnassignedVisitAction,
   markLeadContactedAction,
 } from "@/server/actions/agent-daily";
+import { completePropertyCallReminderAction } from "@/server/actions/property-folder";
+import { completeVisitCallReminderAction } from "@/server/actions/visit-bookings";
 import {
   filterAgentBrief,
+  type AgentBriefCall,
   type AgentBriefLead,
   type AgentBriefVisit,
   type AgentDailyBrief,
@@ -124,6 +128,7 @@ const TIMELINE_KIND_TONE: Record<
   keyof typeof TONE_STYLES
 > = {
   visit: "sky",
+  call: "amber",
   lead: "amber",
   bill: "rose",
   work_order: "orange",
@@ -159,6 +164,7 @@ function defaultExpandedMap(
     }
     map[group.id] =
       group.id === "visits-today" ||
+      group.id === "calls-today" ||
       (group.id === "leads" && group.count <= 3);
   }
 
@@ -557,6 +563,7 @@ function DayTimeline({
           const tone = TIMELINE_KIND_TONE[entry.kind];
           const styles = TONE_STYLES[tone];
           const visit = brief.visitsToday.find((v) => v.id === entry.refId);
+          const call = brief.callRemindersToday.find((c) => c.id === entry.refId);
           const lead = brief.pendingLeads.find((l) => l.id === entry.refId);
           const bill = brief.overdueBills.find((b) => b.id === entry.refId);
 
@@ -596,6 +603,7 @@ function DayTimeline({
                 <TimelineActions
                   entry={entry}
                   visit={visit}
+                  call={call}
                   lead={lead}
                   bill={bill}
                   orgName={brief.organizationName}
@@ -614,6 +622,7 @@ function DayTimeline({
 function TimelineActions({
   entry,
   visit,
+  call,
   lead,
   bill,
   orgName,
@@ -622,12 +631,17 @@ function TimelineActions({
 }: {
   entry: AgentTimelineEntry;
   visit?: AgentBriefVisit;
+  call?: AgentBriefCall;
   lead?: AgentBriefLead;
   bill?: AgentDailyBrief["overdueBills"][number];
   orgName: string;
   userId: string;
   scope: AgentScope;
 }) {
+  if (entry.kind === "call" && call) {
+    return <CallQuickActions call={call} />;
+  }
+
   if (entry.kind === "visit" && visit) {
     return (
       <ItemActionRow>
@@ -824,6 +838,14 @@ function buildStats(brief: AgentDailyBrief): StatChip[] {
       tone: "primary",
     });
   }
+  if (brief.callRemindersToday.length > 0) {
+    stats.push({
+      label: "llamadas",
+      count: brief.callRemindersToday.length,
+      href: "/visitas",
+      tone: "warning",
+    });
+  }
   if (brief.pendingLeads.length > 0) {
     stats.push({
       label: "consultas",
@@ -892,6 +914,34 @@ function buildGroups(
       icon: Calendar,
       tone: "sky",
       count: filtered.visitsToday.length,
+      items,
+    });
+  }
+
+  if (filtered.callRemindersToday.length > 0) {
+    const items = filtered.callRemindersToday.map((call) => ({
+      id: call.id,
+      href: call.href,
+      title: `Llamar · ${call.contactName}`,
+      subtitle: call.note
+        ? `${call.propertyTitle} · ${call.note}`
+        : call.propertyTitle,
+      badge: call.overdue ? (
+        <Badge variant="warning">Atrasada</Badge>
+      ) : (
+        <Badge variant="secondary">{call.assigneeName ?? "Hoy"}</Badge>
+      ),
+      actions: <CallQuickActions call={call} />,
+    }));
+    groups.push({
+      id: "calls-today",
+      title: "Llamadas de hoy",
+      description: "Pendientes de hoy y atrasadas",
+      preview: buildItemPreview(items),
+      href: "/visitas",
+      icon: Phone,
+      tone: "amber",
+      count: filtered.callRemindersToday.length,
       items,
     });
   }
@@ -1028,6 +1078,32 @@ function buildGroups(
   }
 
   return groups;
+}
+
+function CallQuickActions({ call }: { call: AgentBriefCall }) {
+  return (
+    <ItemActionRow>
+      <QuickActionButton
+        label="Hecha"
+        icon={Check}
+        action={() =>
+          call.bookingId
+            ? completeVisitCallReminderAction(call.bookingId)
+            : completePropertyCallReminderAction(call.propertyId ?? "")
+        }
+      />
+      <Link
+        href={call.href}
+        className={buttonVariants({
+          variant: "outline",
+          size: "sm",
+          className: "h-7 px-2 text-xs",
+        })}
+      >
+        Reprogramar
+      </Link>
+    </ItemActionRow>
+  );
 }
 
 function VisitQuickActions({

@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import type { Currency, PurchaseOfferStatus } from "@prisma/client";
 import { z } from "zod";
 import { excludePlatformSuperadminFromUser } from "@/features/auth/lib/platform-admin";
+import {
+  DEFAULT_OFFER_NOTES,
+} from "@/features/properties/lib/folder-copy";
 import { prisma } from "@/lib/prisma";
 import { requireStaff } from "@/lib/session";
 
@@ -13,16 +16,6 @@ export type PropertyFolderResult =
 
 const MAX_NOTE = 500;
 const MAX_REASON = 500;
-
-export const DEFAULT_OFFER_NOTES =
-  "La compradora asume los costos de escritura y honorarios inmobiliarios (6%)";
-
-export const OFFER_REJECTION_PRESETS = [
-  "Precio",
-  "Lugar",
-  "Estado del inmueble",
-  "Forma de pago",
-] as const;
 
 function revalidateProperty(propertyId: string) {
   revalidatePath(`/gestion/propiedades/${propertyId}`);

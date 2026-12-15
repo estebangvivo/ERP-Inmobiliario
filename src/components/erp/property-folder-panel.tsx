@@ -9,11 +9,13 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { formatDateOnly } from "@/lib/dates";
-import { formatMoney } from "@/lib/money";
 import {
   DEFAULT_OFFER_NOTES,
   OFFER_REJECTION_PRESETS,
+} from "@/features/properties/lib/folder-copy";
+import { formatDateOnly } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
+import {
   completePropertyCallReminderAction,
   createPurchaseOfferAction,
   savePropertyCallReminderAction,

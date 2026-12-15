@@ -1,3 +1,13 @@
+export const DEFAULT_OFFER_NOTES =
+  "La compradora asume los costos de escritura y honorarios inmobiliarios (6%)";
+
+export const OFFER_REJECTION_PRESETS = [
+  "Precio",
+  "Lugar",
+  "Estado del inmueble",
+  "Forma de pago",
+] as const;
+
 export function joinPeople(names: string[]): string {
   const clean = names.map((name) => name.trim()).filter(Boolean);
   return clean.join(" – ");

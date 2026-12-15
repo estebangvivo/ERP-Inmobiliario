@@ -1,14 +1,23 @@
 import type { WhatsAppCredentials } from "@/features/whatsapp/lib/config";
 
 export class WhatsAppApiError extends Error {
+  readonly code?: number;
+
   constructor(
     message: string,
     readonly status: number,
-    readonly code?: number,
     readonly details?: unknown,
   ) {
     super(message);
     this.name = "WhatsAppApiError";
+    const payload = details as
+      | { error?: { code?: number }; code?: number }
+      | undefined;
+    const code =
+      typeof details === "number"
+        ? details
+        : payload?.error?.code ?? payload?.code;
+    this.code = typeof code === "number" ? code : undefined;
   }
 }
 
@@ -96,7 +105,6 @@ async function postMessage(
     throw new WhatsAppApiError(
       message || `WhatsApp API error ${res.status}`,
       res.status,
-      data.error?.code,
       data,
     );
   }

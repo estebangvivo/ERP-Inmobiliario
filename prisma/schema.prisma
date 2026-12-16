@@ -749,6 +749,8 @@ model Area {
   description    String?
   /// Palabras extra que el chatbot reconoce como esta área.
   keywords       String[]             @default([])
+  /// Cola del turnero que atiende esta área (CAJA, CONTRATOS, OBRAS, VENTAS_ALQUILERES).
+  turneroCategoria String?
   isActive       Boolean              @default(true)
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt

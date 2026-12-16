@@ -76,6 +76,24 @@ export function etiquetaCategoria(categoria: string) {
   return categoria;
 }
 
+/** Relaciona el nombre del área de usuarios con una cola del turnero. */
+export function inferirCategoriaDeArea(name: string): Categoria | null {
+  const texto = name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  if (texto.includes("venta") || texto.includes("alquiler")) {
+    return "VENTAS_ALQUILERES";
+  }
+  if (texto.includes("caja")) return "CAJA";
+  if (texto.includes("obra")) return "OBRAS";
+  if (texto.includes("contrato")) return "CONTRATOS";
+  return null;
+}
+
+/** Valor guardado cuando el área no atiende ninguna cola. */
+export const SIN_COLA_TURNERO = "NINGUNA";
+
 export function esCategoria(value: unknown): value is Categoria {
   return typeof value === "string" && CATEGORIAS.includes(value as Categoria);
 }

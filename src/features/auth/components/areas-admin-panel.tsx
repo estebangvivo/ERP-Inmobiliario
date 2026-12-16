@@ -12,6 +12,10 @@ import {
   saveArea,
   type AreaRow,
 } from "@/features/auth/actions/area-actions";
+import {
+  CATEGORIAS,
+  ETIQUETAS_CATEGORIA,
+} from "@/features/turnero/lib/turnos";
 
 export function AreasAdminPanel({ areas }: { areas: AreaRow[] }) {
   const router = useRouter();
@@ -36,6 +40,7 @@ export function AreasAdminPanel({ areas }: { areas: AreaRow[] }) {
         name: String(fd.get("name") ?? ""),
         description: String(fd.get("description") ?? ""),
         keywords: String(fd.get("keywords") ?? ""),
+        turneroCategoria: String(fd.get("turneroCategoria") ?? ""),
         ...(editing ? { isActive: fd.get("isActive") === "on" } : {}),
       });
       if (!result.ok) {
@@ -120,6 +125,26 @@ export function AreasAdminPanel({ areas }: { areas: AreaRow[] }) {
               cliente pide hablar con alguien del área.
             </p>
           </div>
+          <div className="space-y-2">
+            <Label htmlFor="turneroCategoria">Cola del turnero</Label>
+            <select
+              id="turneroCategoria"
+              name="turneroCategoria"
+              defaultValue={editing ? editing.colaTurnero : ""}
+              className="flex h-10 w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-3 text-sm"
+            >
+              <option value="">Según el nombre del área</option>
+              <option value="NONE">Sin cola del turnero</option>
+              {CATEGORIAS.map((cat) => (
+                <option key={cat} value={cat}>
+                  {ETIQUETAS_CATEGORIA[cat]}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Los usuarios de esta área solo pueden llamar turnos de esta cola.
+            </p>
+          </div>
           {editing ? (
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -148,7 +173,7 @@ export function AreasAdminPanel({ areas }: { areas: AreaRow[] }) {
       ) : null}
 
       <DataTable
-        headers={["Nombre", "Palabras clave", "Agentes", "Estado", ""]}
+        headers={["Nombre", "Cola del turnero", "Palabras clave", "Agentes", "Estado", ""]}
         empty={areas.length === 0}
       >
         {areas.map((area) => (
@@ -160,6 +185,11 @@ export function AreasAdminPanel({ areas }: { areas: AreaRow[] }) {
                   {area.description}
                 </div>
               ) : null}
+            </td>
+            <td className="px-4 py-3 text-xs">
+              {area.turneroCategoria
+                ? ETIQUETAS_CATEGORIA[area.turneroCategoria]
+                : "—"}
             </td>
             <td className="px-4 py-3 text-xs text-[var(--muted-foreground)]">
               {area.keywords.length > 0 ? area.keywords.join(", ") : "—"}

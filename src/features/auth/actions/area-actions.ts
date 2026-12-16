@@ -5,6 +5,12 @@ import { prisma } from "@/lib/prisma";
 import { requireAuthSession } from "@/lib/auth";
 import { isPlatformSuperadminEmail } from "@/features/auth/lib/platform-admin";
 import { parseAreaKeywords } from "@/features/auth/lib/areas";
+import {
+  esCategoria,
+  inferirCategoriaDeArea,
+  SIN_COLA_TURNERO,
+  type Categoria,
+} from "@/features/turnero/lib/turnos";
 
 export type AreaActionResult =
   | { ok: true; id?: string }
@@ -15,6 +21,9 @@ export type AreaRow = {
   name: string;
   description: string | null;
   keywords: string[];
+  turneroCategoria: Categoria | null;
+  /** Valor del selector: cola, NONE o vacío (deducir del nombre). */
+  colaTurnero: Categoria | "NONE" | "";
   isActive: boolean;
   memberCount: number;
 };
@@ -41,11 +50,27 @@ export async function listAreas(): Promise<AreaRow[]> {
     orderBy: [{ isActive: "desc" }, { name: "asc" }],
     include: { _count: { select: { members: true } } },
   });
+  for (const area of areas) {
+    if (area.turneroCategoria) continue;
+    const inferred = inferirCategoriaDeArea(area.name);
+    if (!inferred) continue;
+    area.turneroCategoria = inferred;
+    await prisma.area.update({
+      where: { id: area.id },
+      data: { turneroCategoria: inferred },
+    });
+  }
   return areas.map((a) => ({
     id: a.id,
     name: a.name,
     description: a.description,
     keywords: a.keywords,
+    turneroCategoria: esCategoria(a.turneroCategoria) ? a.turneroCategoria : null,
+    colaTurnero: esCategoria(a.turneroCategoria)
+      ? a.turneroCategoria
+      : a.turneroCategoria === SIN_COLA_TURNERO
+        ? "NONE"
+        : "",
     isActive: a.isActive,
     memberCount: a._count.members,
   }));
@@ -68,6 +93,7 @@ export async function saveArea(input: {
   name: string;
   description?: string;
   keywords?: string;
+  turneroCategoria?: string | null;
   isActive?: boolean;
 }): Promise<AreaActionResult> {
   try {
@@ -79,6 +105,17 @@ export async function saveArea(input: {
     }
     const description = input.description?.trim() || null;
     const keywords = parseAreaKeywords(input.keywords ?? "");
+    let turneroCategoria: string | null = null;
+    const requested = input.turneroCategoria?.trim() ?? "";
+    if (!requested) {
+      turneroCategoria = inferirCategoriaDeArea(name);
+    } else if (requested === "NONE") {
+      turneroCategoria = SIN_COLA_TURNERO;
+    } else if (esCategoria(requested)) {
+      turneroCategoria = requested;
+    } else {
+      return { ok: false, error: "La cola del turnero no es válida." };
+    }
 
     const duplicate = await prisma.area.findFirst({
       where: {
@@ -104,6 +141,7 @@ export async function saveArea(input: {
           name,
           description,
           keywords,
+          turneroCategoria,
           ...(typeof input.isActive === "boolean"
             ? { isActive: input.isActive }
             : {}),
@@ -114,7 +152,7 @@ export async function saveArea(input: {
     }
 
     const created = await prisma.area.create({
-      data: { organizationId: orgId, name, description, keywords },
+      data: { organizationId: orgId, name, description, keywords, turneroCategoria },
     });
     revalidateAreas();
     return { ok: true, id: created.id };

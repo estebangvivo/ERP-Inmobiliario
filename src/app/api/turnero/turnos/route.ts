@@ -7,6 +7,7 @@ import {
   limitesDelDia,
   codigoTurno,
 } from "@/features/turnero/lib/turnos";
+import { mensajeSiNoPuedeAtender } from "@/features/turnero/lib/operator-access";
 
 export const dynamic = "force-dynamic";
 
@@ -148,6 +149,27 @@ export async function PATCH(request: NextRequest) {
     const categoria = body.categoria;
     const puesto = body.puesto.trim().slice(0, 80);
     const organizationId = session.organizationId;
+    const bloqueo = await mensajeSiNoPuedeAtender(
+      {
+        organizationId,
+        userId: session.user.id,
+        role: session.organizationRole,
+      },
+      categoria,
+    );
+    if (bloqueo) {
+      return NextResponse.json({ error: bloqueo }, { status: 403 });
+    }
+    const puestoValido = await prisma.turneroPuesto.findFirst({
+      where: { organizationId, nombre: puesto, categoria, activo: true },
+      select: { id: true },
+    });
+    if (!puestoValido) {
+      return NextResponse.json(
+        { error: "El puesto no atiende esta cola." },
+        { status: 403 },
+      );
+    }
     const { inicio, fin } = limitesDelDia();
 
     const resultado = await prisma.$transaction(async (tx) => {

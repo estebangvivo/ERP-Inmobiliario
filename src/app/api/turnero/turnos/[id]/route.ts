@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireTurneroOrg } from "@/features/turnero/lib/api-auth";
-import { esEstado } from "@/features/turnero/lib/turnos";
+import { esCategoria, esEstado } from "@/features/turnero/lib/turnos";
+import { mensajeSiNoPuedeAtender } from "@/features/turnero/lib/operator-access";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +63,19 @@ export async function PATCH(request: NextRequest, { params }: Contexto) {
     });
     if (!existente) {
       return NextResponse.json({ error: "Turno no encontrado" }, { status: 404 });
+    }
+    if (esCategoria(existente.categoria)) {
+      const bloqueo = await mensajeSiNoPuedeAtender(
+        {
+          organizationId: session.organizationId,
+          userId: session.user.id,
+          role: session.organizationRole,
+        },
+        existente.categoria,
+      );
+      if (bloqueo) {
+        return NextResponse.json({ error: bloqueo }, { status: 403 });
+      }
     }
 
     const turno = await prisma.turneroTurno.update({

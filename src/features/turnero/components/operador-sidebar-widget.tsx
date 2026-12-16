@@ -8,7 +8,9 @@ import {
   type TurnoDTO,
 } from "@/features/turnero/lib/turnos";
 import { getMyAssignedTurneroPuesto } from "@/features/auth/actions/user-actions";
+import { getMyTurneroAccess } from "@/features/turnero/actions/operator-access";
 import {
+  readTurneroPuestoSession,
   writeTurneroPuestoSession,
   type TurneroSesionPuesto,
 } from "@/features/turnero/lib/puesto-session";
@@ -46,10 +48,7 @@ export function OperadorSidebarWidget() {
   useEffect(() => {
     async function iniciar() {
       try {
-        // Solo si el usuario tiene puesto asignado en configuración
-        const asignado = await getMyAssignedTurneroPuesto().catch(() => null);
-        if (!asignado || !esCategoria(asignado.categoria)) return;
-
+        const acceso = await getMyTurneroAccess().catch(() => null);
         const lista = (await fetch(`/api/turnero/puestos?t=${Date.now()}`, {
           cache: "no-store",
         }).then((r) => r.json())) as {
@@ -58,19 +57,33 @@ export function OperadorSidebarWidget() {
           categoria: string;
           activo: boolean;
         }[];
-
-        const delUsuario = lista.find(
-          (item) =>
-            item.activo &&
-            item.id === asignado.id &&
-            esCategoria(item.categoria),
+        const activos = lista.filter(
+          (item) => item.activo && esCategoria(item.categoria),
         );
-        if (!delUsuario) return;
+
+        let elegido: (typeof activos)[number] | null = null;
+        if (acceso?.restricted && acceso.categoria) {
+          const deLaCola = activos.filter(
+            (item) => item.categoria === acceso.categoria,
+          );
+          const guardado = readTurneroPuestoSession();
+          elegido =
+            deLaCola.find((item) => item.id === guardado?.id) ??
+            deLaCola[0] ??
+            null;
+        } else if (!acceso?.restricted) {
+          const asignado = await getMyAssignedTurneroPuesto().catch(() => null);
+          elegido =
+            activos.find(
+              (item) => asignado && item.id === asignado.id,
+            ) ?? null;
+        }
+        if (!elegido || !esCategoria(elegido.categoria)) return;
 
         const sesion: TurneroSesionPuesto = {
-          id: delUsuario.id,
-          nombre: delUsuario.nombre,
-          categoria: delUsuario.categoria as Categoria,
+          id: elegido.id,
+          nombre: elegido.nombre,
+          categoria: elegido.categoria,
         };
         setPuesto(sesion);
         writeTurneroPuestoSession(sesion);

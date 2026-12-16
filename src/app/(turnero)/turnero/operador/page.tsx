@@ -10,6 +10,8 @@ import {
 } from "@/features/turnero/lib/turnos";
 import { TurneroLogo } from "@/features/turnero/components/turnero-brand";
 import { getMyAssignedTurneroPuesto } from "@/features/auth/actions/user-actions";
+import { getMyTurneroAccess } from "@/features/turnero/actions/operator-access";
+import type { TurneroAccess } from "@/features/turnero/lib/operator-access";
 import {
   clearTurneroPuestoSession,
   readTurneroPuestoSession,
@@ -34,6 +36,7 @@ async function leerTurno(respuesta: Response) {
 
 export default function OperadorPage() {
   const [puesto, setPuesto] = useState<SesionPuesto | null>(null);
+  const [acceso, setAcceso] = useState<TurneroAccess | null>(null);
   const [puestos, setPuestos] = useState<Puesto[]>([]);
   const [turnos, setTurnos] = useState<TurnoDTO[]>([]);
   const [cargando, setCargando] = useState(false);
@@ -68,17 +71,33 @@ export default function OperadorPage() {
   useEffect(() => {
     async function iniciar() {
       try {
-        const [lista, asignado] = await Promise.all([
+        const [lista, asignado, access] = await Promise.all([
           fetch(`/api/turnero/puestos?t=${Date.now()}`, {
             cache: "no-store",
           }).then((r) => r.json()) as Promise<Puesto[]>,
           getMyAssignedTurneroPuesto().catch(() => null),
+          getMyTurneroAccess(),
         ]);
         setPuestos(lista);
+        setAcceso(access);
 
-        const activos = lista.filter((item) => item.activo);
+        const activos = lista.filter(
+          (item) =>
+            item.activo &&
+            (!access.restricted || item.categoria === access.categoria),
+        );
 
-        // Preferencia de este equipo (puede cambiarse en la pantalla de selección)
+        function tomar(item: Puesto) {
+          const sesion: SesionPuesto = {
+            id: item.id,
+            nombre: item.nombre,
+            categoria: item.categoria,
+          };
+          setPuesto(sesion);
+          writeTurneroPuestoSession(sesion);
+        }
+
+        // Preferencia de este equipo, solo si pertenece a la cola del área
         const guardado = readTurneroPuestoSession();
         if (guardado) {
           const valido = activos.find(
@@ -102,15 +121,12 @@ export default function OperadorPage() {
         if (asignado && esCategoria(asignado.categoria)) {
           const delUsuario = activos.find((item) => item.id === asignado.id);
           if (delUsuario) {
-            const sesion: SesionPuesto = {
-              id: delUsuario.id,
-              nombre: delUsuario.nombre,
-              categoria: delUsuario.categoria,
-            };
-            setPuesto(sesion);
-            writeTurneroPuestoSession(sesion);
+            tomar(delUsuario);
+            return;
           }
         }
+
+        if (activos.length === 1) tomar(activos[0]);
       } catch {
         setError("No se pudieron cargar los puestos");
       } finally {
@@ -269,6 +285,10 @@ export default function OperadorPage() {
   }
 
   if (!puesto) {
+    const puestosDelArea = acceso?.restricted
+      ? puestos.filter((item) => item.categoria === acceso.categoria)
+      : puestos;
+    const sinCola = acceso?.restricted && !acceso.categoria;
     return (
       <main className="flex min-h-dvh items-center justify-center p-5">
         <section className="w-full max-w-4xl rounded-3xl border border-[var(--turnero-border)] bg-[var(--turnero-surface)] p-6 shadow-2xl sm:p-10">
@@ -284,26 +304,34 @@ export default function OperadorPage() {
           <p className="mt-3 text-center text-lg text-white/50">
             {modoAbm
               ? "Alta, edición y baja de puestos para las 4 áreas."
-              : "La selección quedará guardada en este equipo."}
+              : sinCola
+                ? acceso.areaName
+                  ? `El área ${acceso.areaName} no atiende el turnero.`
+                  : "Tu usuario no tiene un área asignada para el turnero."
+                : acceso?.restricted && acceso.categoria
+                  ? `Tu área atiende ${ETIQUETAS_CATEGORIA[acceso.categoria]}.`
+                  : "La selección quedará guardada en este equipo."}
           </p>
 
-          <div className="mt-6 flex justify-center">
-            <button
-              type="button"
-              onClick={() => {
-                setModoAbm((v) => !v);
-                limpiarFormulario();
-                setError("");
-              }}
-              className="rounded-xl border border-[var(--turnero-accent)] px-5 py-3 font-extrabold text-[var(--turnero-accent)] hover:bg-[var(--turnero-accent)] hover:text-[var(--turnero-accent-foreground)]"
-            >
-              {modoAbm ? "Volver a selección" : "Administrar puestos (ABM)"}
-            </button>
-          </div>
+          {acceso?.isAdmin ? (
+            <div className="mt-6 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setModoAbm((v) => !v);
+                  limpiarFormulario();
+                  setError("");
+                }}
+                className="rounded-xl border border-[var(--turnero-accent)] px-5 py-3 font-extrabold text-[var(--turnero-accent)] hover:bg-[var(--turnero-accent)] hover:text-[var(--turnero-accent-foreground)]"
+              >
+                {modoAbm ? "Volver a selección" : "Administrar puestos (ABM)"}
+              </button>
+            </div>
+          ) : null}
 
           {!modoAbm ? (
             <div className="mt-8 grid gap-3 sm:grid-cols-2">
-              {puestos.map((item) => (
+              {puestosDelArea.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -316,9 +344,11 @@ export default function OperadorPage() {
                   </span>
                 </button>
               ))}
-              {!puestos.length && (
+              {!puestosDelArea.length && (
                 <p className="col-span-full rounded-2xl border border-dashed border-white/10 p-6 text-center text-white/50">
-                  No hay puestos activos. Usá el ABM para dar de alta el primero.
+                  {sinCola
+                    ? "Pedile a un administrador que te asigne un área con cola."
+                    : "No hay puestos activos para tu área."}
                 </p>
               )}
             </div>

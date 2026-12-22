@@ -129,7 +129,7 @@ export default async function AgendaPage({
         startsAt: { gte: rangeStartUtc, lt: rangeEndUtc },
       },
       include: {
-        property: { select: { title: true } },
+        property: { select: { id: true, title: true, address: true, city: true } },
         assignee: { select: { name: true } },
       },
       orderBy: { startsAt: "asc" },
@@ -164,7 +164,14 @@ export default async function AgendaPage({
         startsAt: v.startsAt.toISOString(),
         timeLabel: formatArtTimeLabel(v.startsAt),
         name: v.name,
+        email: v.email,
+        phone: v.phone,
+        comments: v.comments,
+        propertyId: v.property.id,
         propertyTitle: v.property.title,
+        propertyAddress: [v.property.address, v.property.city]
+          .filter(Boolean)
+          .join(", "),
         assigneeName: v.assignee?.name ?? null,
         status: v.status as "RESERVED" | "COMPLETED",
       });

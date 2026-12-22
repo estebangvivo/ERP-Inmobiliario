@@ -16,7 +16,12 @@ export type AgendaVisitItem = {
   startsAt: string;
   timeLabel: string;
   name: string;
+  email: string;
+  phone: string | null;
+  comments: string | null;
+  propertyId: string;
   propertyTitle: string;
+  propertyAddress: string;
   assigneeName: string | null;
   status: "RESERVED" | "COMPLETED";
 };
@@ -76,6 +81,7 @@ export function AgendaMonthPanel({
   const [formDateKey, setFormDateKey] = useState<string | undefined>();
   const [formInstance, setFormInstance] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [detail, setDetail] = useState<AgendaVisitItem | null>(null);
 
   const closedSet = useMemo(() => new Set(closedDateKeys), [closedDateKeys]);
   const manualClosedSet = useMemo(
@@ -339,9 +345,11 @@ export function AgendaMonthPanel({
           {selectedVisits.length === 0 ? null : (
             <div className="space-y-2">
               {selectedVisits.map((v) => (
-                <div
+                <button
                   key={v.id}
-                  className="rounded-md border border-[var(--border)] p-3 text-sm"
+                  type="button"
+                  onClick={() => setDetail(v)}
+                  className="w-full rounded-md border border-[var(--border)] p-3 text-left text-sm transition hover:border-[var(--primary)] hover:bg-[var(--muted)]/40"
                 >
                   <p className="font-medium">
                     {v.timeLabel} · {v.name}
@@ -356,10 +364,77 @@ export function AgendaMonthPanel({
                   >
                     {v.status === "COMPLETED" ? "Completada" : "Reservada"}
                   </Badge>
-                </div>
+                </button>
               ))}
             </div>
           )}
+        </div>
+      ) : null}
+
+      {detail ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Detalle de la visita"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetail(null);
+          }}
+        >
+          <div className="w-full max-w-lg space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-lg">
+            <div>
+              <p className="text-lg font-semibold">
+                {detail.timeLabel} · {detail.name}
+              </p>
+              <p className="text-sm text-[var(--muted-foreground)]">
+                {formatDateOnly(selectedKey ?? todayKey)}
+              </p>
+            </div>
+            <dl className="space-y-2 text-sm">
+              <div>
+                <dt className="text-xs text-[var(--muted-foreground)]">Teléfono</dt>
+                <dd>{detail.phone || "Sin teléfono"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--muted-foreground)]">Email</dt>
+                <dd>{detail.email || "Sin email"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--muted-foreground)]">Propiedad</dt>
+                <dd>
+                  <Link
+                    href={`/gestion/propiedades/${detail.propertyId}`}
+                    className="text-[var(--primary)] underline"
+                  >
+                    {detail.propertyTitle}
+                  </Link>
+                  {detail.propertyAddress ? (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      {detail.propertyAddress}
+                    </p>
+                  ) : null}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-[var(--muted-foreground)]">Asignado a</dt>
+                <dd>{detail.assigneeName ?? "Sin asignar"}</dd>
+              </div>
+              {detail.comments ? (
+                <div>
+                  <dt className="text-xs text-[var(--muted-foreground)]">Comentarios</dt>
+                  <dd className="whitespace-pre-wrap">{detail.comments}</dd>
+                </div>
+              ) : null}
+            </dl>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setDetail(null)}>
+                Cerrar
+              </Button>
+              <Link href="/visitas">
+                <Button type="button">Ver en Visitas</Button>
+              </Link>
+            </div>
+          </div>
         </div>
       ) : null}
 

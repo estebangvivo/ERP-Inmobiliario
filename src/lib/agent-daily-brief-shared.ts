@@ -11,6 +11,8 @@ export type AgentBriefCall = {
   note: string | null;
   contactName: string;
   propertyTitle: string;
+  phone: string | null;
+  done: boolean;
   assigneeId: string | null;
   assigneeName: string | null;
 };
@@ -189,7 +191,7 @@ export function buildTimelineToday(input: {
     });
   }
 
-  for (const call of input.callRemindersToday) {
+  for (const call of input.callRemindersToday.filter((c) => !c.done)) {
     entries.push({
       id: `timeline-call-${call.id}`,
       kind: "call",
@@ -293,7 +295,7 @@ function buildTasks(input: {
     });
   }
 
-  for (const call of input.callRemindersToday) {
+  for (const call of input.callRemindersToday.filter((c) => !c.done)) {
     tasks.push({
       id: `call-${call.id}`,
       priority: call.overdue ? 1 : 2,
@@ -362,13 +364,14 @@ export function filterAgentBrief(
   const callRemindersToday = brief.callRemindersToday.filter(
     (c) => c.assigneeId === userId,
   );
+  const openCallsToday = callRemindersToday.filter((c) => !c.done);
   const pendingLeads = brief.pendingLeads.filter(
     (l) => l.assigneeId === userId,
   );
 
   const tasks = buildTasks({
     visitsToday,
-    callRemindersToday,
+    callRemindersToday: openCallsToday,
     pendingLeads,
     overdueBills: [],
     expiringContracts: [],
@@ -378,7 +381,7 @@ export function filterAgentBrief(
   const summaryLine = buildSummaryLine({
     visitsToday: visitsToday.length,
     unassignedVisits: 0,
-    callsToday: callRemindersToday.length,
+    callsToday: openCallsToday.length,
     pendingLeads: pendingLeads.length,
     overdueBills: 0,
     expiringContracts: 0,
@@ -391,7 +394,7 @@ export function filterAgentBrief(
 
   const timelineToday = buildTimelineToday({
     visitsToday,
-    callRemindersToday,
+    callRemindersToday: openCallsToday,
     pendingLeads,
     overdueBills: [],
     openWorkOrders: [],

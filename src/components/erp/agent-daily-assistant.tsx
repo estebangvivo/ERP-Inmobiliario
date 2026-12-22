@@ -803,6 +803,11 @@ function NotificationGroup({
       preview={group.preview}
       href={group.href}
     >
+      {group.items.length === 0 ? (
+        <p className="px-3 py-3 text-sm text-[var(--muted-foreground)] sm:px-4">
+          {group.preview}
+        </p>
+      ) : (
       <ul className="divide-y divide-[var(--border)]/60">
         {group.items.map((item) => (
           <li key={item.id}>
@@ -824,6 +829,7 @@ function NotificationGroup({
           </li>
         ))}
       </ul>
+      )}
     </CollapsibleSection>
   );
 }
@@ -838,10 +844,11 @@ function buildStats(brief: AgentDailyBrief): StatChip[] {
       tone: "primary",
     });
   }
-  if (brief.callRemindersToday.length > 0) {
+  const openCalls = brief.callRemindersToday.filter((c) => !c.done);
+  if (openCalls.length > 0) {
     stats.push({
       label: "llamadas",
-      count: brief.callRemindersToday.length,
+      count: openCalls.length,
       href: "/visitas",
       tone: "warning",
     });
@@ -918,33 +925,41 @@ function buildGroups(
     });
   }
 
-  if (filtered.callRemindersToday.length > 0) {
-    const items = filtered.callRemindersToday.map((call) => ({
-      id: call.id,
-      href: call.href,
-      title: `Llamar · ${call.contactName}`,
-      subtitle: call.note
-        ? `${call.propertyTitle} · ${call.note}`
-        : call.propertyTitle,
-      badge: call.overdue ? (
-        <Badge variant="warning">Atrasada</Badge>
-      ) : (
-        <Badge variant="secondary">{call.assigneeName ?? "Hoy"}</Badge>
-      ),
-      actions: <CallQuickActions call={call} />,
-    }));
-    groups.push({
-      id: "calls-today",
-      title: "Llamadas de hoy",
-      description: "Pendientes de hoy y atrasadas",
-      preview: buildItemPreview(items),
-      href: "/visitas",
-      icon: Phone,
-      tone: "amber",
-      count: filtered.callRemindersToday.length,
-      items,
-    });
-  }
+  const callItems = filtered.callRemindersToday.map((call) => ({
+    id: call.id,
+    href: call.href,
+    title: `Llamar · ${call.contactName}`,
+    subtitle: [
+      call.propertyTitle,
+      call.phone,
+      call.note,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    badge: call.done ? (
+      <Badge variant="success">Hecha</Badge>
+    ) : call.overdue ? (
+      <Badge variant="warning">Atrasada</Badge>
+    ) : (
+      <Badge variant="secondary">{call.assigneeName ?? "Hoy"}</Badge>
+    ),
+    actions: call.done ? null : <CallQuickActions call={call} />,
+  }));
+  groups.push({
+    id: "calls-today",
+    title: "Llamadas de hoy",
+    description: "Llamadas agendadas para hoy y atrasadas",
+    preview:
+      callItems.length > 0
+        ? buildItemPreview(callItems)
+        : "No hay llamadas agendadas para hoy",
+    href: "/visitas",
+    icon: Phone,
+    tone: "amber",
+    count: callItems.filter((_, i) => !filtered.callRemindersToday[i]?.done)
+      .length,
+    items: callItems,
+  });
 
   if (filtered.pendingLeads.length > 0) {
     const items = filtered.pendingLeads.map((l) => ({

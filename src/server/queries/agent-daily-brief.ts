@@ -129,14 +129,17 @@ export async function getAgentDailyBrief(
     prisma.propertyCallReminder.findMany({
       where: {
         organizationId,
-        status: "OPEN",
-        dateKey: { lte: todayKey },
+        OR: [
+          { status: "OPEN", dateKey: { lte: todayKey } },
+          { status: "DONE", dateKey: todayKey },
+        ],
       },
       select: {
         id: true,
         propertyId: true,
         dateKey: true,
         note: true,
+        status: true,
         assigneeId: true,
         assignee: { select: { name: true } },
         property: { select: { title: true } },
@@ -147,19 +150,23 @@ export async function getAgentDailyBrief(
     prisma.visitCallReminder.findMany({
       where: {
         organizationId,
-        status: "OPEN",
-        dateKey: { lte: todayKey },
+        OR: [
+          { status: "OPEN", dateKey: { lte: todayKey } },
+          { status: "DONE", dateKey: todayKey },
+        ],
       },
       select: {
         id: true,
         bookingId: true,
         dateKey: true,
         note: true,
+        status: true,
         assigneeId: true,
         assignee: { select: { name: true } },
         booking: {
           select: {
             name: true,
+            phone: true,
             property: { select: { title: true } },
           },
         },
@@ -257,6 +264,8 @@ export async function getAgentDailyBrief(
     note: c.note,
     contactName: c.booking.name,
     propertyTitle: c.booking.property.title,
+    phone: c.booking.phone,
+    done: c.status === "DONE",
     assigneeId: c.assigneeId,
     assigneeName: c.assignee?.name ?? null,
   }));
@@ -270,12 +279,15 @@ export async function getAgentDailyBrief(
     note: c.note,
     contactName: c.property.title,
     propertyTitle: c.property.title,
+    phone: null,
+    done: c.status === "DONE",
     assigneeId: c.assigneeId,
     assigneeName: c.assignee?.name ?? null,
   }));
   const callRemindersToday = [...propertyCalls, ...visitCalls]
-    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+    .sort((a, b) => Number(a.done) - Number(b.done) || a.dateKey.localeCompare(b.dateKey))
     .slice(0, MAX_ITEMS);
+  const openCallsToday = callRemindersToday.filter((c) => !c.done);
 
   const pendingLeads: AgentBriefLead[] = pendingLeadsRaw.map((l) => ({
     id: l.id,
@@ -326,7 +338,7 @@ export async function getAgentDailyBrief(
 
   const tasks = buildTasks({
     visitsToday,
-    callRemindersToday,
+    callRemindersToday: openCallsToday,
     pendingLeads,
     overdueBills,
     expiringContracts,
@@ -336,7 +348,7 @@ export async function getAgentDailyBrief(
   const summaryLine = buildSummaryLine({
     visitsToday: visitsToday.length,
     unassignedVisits: visitsToday.filter((v) => v.unassigned).length,
-    callsToday: callRemindersToday.length,
+    callsToday: openCallsToday.length,
     pendingLeads: pendingLeads.length,
     overdueBills: overdueBills.length,
     expiringContracts: expiringContracts.length,
@@ -345,7 +357,7 @@ export async function getAgentDailyBrief(
 
   const timelineToday = buildTimelineToday({
     visitsToday,
-    callRemindersToday,
+    callRemindersToday: openCallsToday,
     pendingLeads,
     overdueBills,
     openWorkOrders,

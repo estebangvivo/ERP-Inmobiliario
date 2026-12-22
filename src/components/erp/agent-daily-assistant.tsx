@@ -598,6 +598,28 @@ function DayTimeline({
                     <p className="truncate text-xs text-[var(--muted-foreground)]">
                       {entry.subtitle}
                     </p>
+                    {entry.kind === "call" ? (
+                      call?.phone?.trim() ? (
+                        <a
+                          href={`tel:${call.phone.trim()}`}
+                          className="text-xs font-medium text-[var(--primary)] underline"
+                        >
+                          {call.phone.trim()}
+                        </a>
+                      ) : (
+                        <p className="text-xs text-[var(--muted-foreground)]">
+                          Sin teléfono
+                        </p>
+                      )
+                    ) : null}
+                    {entry.kind === "visit" && visit?.phone?.trim() ? (
+                      <a
+                        href={`tel:${visit.phone.trim()}`}
+                        className="text-xs font-medium text-[var(--primary)] underline"
+                      >
+                        {visit.phone.trim()}
+                      </a>
+                    ) : null}
                   </div>
                 </div>
                 <TimelineActions
@@ -930,8 +952,8 @@ function buildGroups(
     href: call.href,
     title: `Llamar · ${call.contactName}`,
     subtitle: [
+      call.phone?.trim() || "Sin teléfono",
       call.propertyTitle,
-      call.phone,
       call.note,
     ]
       .filter(Boolean)

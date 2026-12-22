@@ -411,12 +411,13 @@ export async function listOrganizationVisitBookings(): Promise<
   VisitBookingRow[]
 > {
   const session = await requireModule("consultas");
-  return prisma.propertyVisitBooking.findMany({
+  const rows = await prisma.propertyVisitBooking.findMany({
     where: { organizationId: session.organizationId },
     orderBy: { startsAt: "asc" },
     include: {
       property: { select: { id: true, title: true, slug: true } },
       assignee: { select: { id: true, name: true } },
+      lead: { select: { phone: true } },
       callReminder: {
         select: {
           id: true,
@@ -429,6 +430,10 @@ export async function listOrganizationVisitBookings(): Promise<
       },
     },
   });
+  return rows.map(({ lead, phone, ...booking }) => ({
+    ...booking,
+    phone: phone?.trim() || lead?.phone?.trim() || null,
+  }));
 }
 
 const MAX_CALL_NOTE_LENGTH = 500;
@@ -452,14 +457,21 @@ async function assertVisitStaff(
   return Boolean(member);
 }
 
+const MAX_CALL_PHONE_LENGTH = 40;
+
 export async function saveVisitCallReminderAction(
   bookingId: string,
-  input: { dateKey: string; note: string; assigneeId: string | null },
+  input: {
+    dateKey: string;
+    note: string;
+    assigneeId: string | null;
+    phone?: string;
+  },
 ): Promise<VisitActionResult> {
   const session = await requireModule("consultas");
   const booking = await prisma.propertyVisitBooking.findFirst({
     where: { id: bookingId, organizationId: session.organizationId },
-    select: { id: true },
+    select: { id: true, phone: true },
   });
   if (!booking) return { ok: false, error: "Reserva no encontrada." };
 
@@ -490,28 +502,46 @@ export async function saveVisitCallReminderAction(
     return { ok: false, error: "Esa persona no puede quedar a cargo de la llamada." };
   }
 
-  await prisma.visitCallReminder.upsert({
-    where: { bookingId },
-    create: {
-      organizationId: session.organizationId,
-      bookingId,
-      dateKey,
-      note: note || null,
-      assigneeId,
-      createdById: session.user.id,
-      status: "OPEN",
-    },
-    update: {
-      dateKey,
-      note: note || null,
-      assigneeId,
-      status: "OPEN",
-      completedAt: null,
-    },
+  const typedPhone = input.phone?.trim() ?? "";
+  if (typedPhone.length > MAX_CALL_PHONE_LENGTH) {
+    return {
+      ok: false,
+      error: `El teléfono no puede superar ${MAX_CALL_PHONE_LENGTH} caracteres.`,
+    };
+  }
+  const phoneToStore = booking.phone?.trim() ? null : typedPhone || null;
+
+  await prisma.$transaction(async (tx) => {
+    if (phoneToStore) {
+      await tx.propertyVisitBooking.update({
+        where: { id: bookingId },
+        data: { phone: phoneToStore },
+      });
+    }
+    await tx.visitCallReminder.upsert({
+      where: { bookingId },
+      create: {
+        organizationId: session.organizationId,
+        bookingId,
+        dateKey,
+        note: note || null,
+        assigneeId,
+        createdById: session.user.id,
+        status: "OPEN",
+      },
+      update: {
+        dateKey,
+        note: note || null,
+        assigneeId,
+        status: "OPEN",
+        completedAt: null,
+      },
+    });
   });
 
   revalidatePath("/visitas");
   revalidatePath("/dashboard");
+  revalidatePath("/agenda");
   return { ok: true };
 }
 

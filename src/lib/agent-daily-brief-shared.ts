@@ -198,11 +198,14 @@ export function buildTimelineToday(input: {
       timeLabel: null,
       sortAt: input.todayStartMs + 8 * 60 * 60 * 1000,
       title: `Llamar · ${call.contactName}`,
-      subtitle: call.overdue
-        ? `${call.propertyTitle} · atrasada del ${call.dateKey.slice(8, 10)}/${call.dateKey.slice(5, 7)}`
-        : call.note
-          ? `${call.propertyTitle} · ${call.note}`
-          : call.propertyTitle,
+      subtitle: [
+        call.propertyTitle,
+        call.overdue
+          ? `atrasada del ${call.dateKey.slice(8, 10)}/${call.dateKey.slice(5, 7)}`
+          : call.note,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       href: call.href,
       refId: call.id,
     });

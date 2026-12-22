@@ -245,12 +245,15 @@ function CallReminderDialog({
     dateKey: string;
     note: string;
     assigneeId: string;
+    phone: string;
   }) => void;
   onComplete: () => void;
 }) {
   const open = openCallReminder(booking);
+  const loadedPhone = booking.phone?.trim() ?? "";
   const [dateKey, setDateKey] = useState(open?.dateKey ?? "");
   const [note, setNote] = useState(open?.note ?? "");
+  const [phone, setPhone] = useState(loadedPhone);
   const [assigneeId, setAssigneeId] = useState(
     open?.assigneeId ?? booking.assigneeId ?? currentUserId,
   );
@@ -275,6 +278,36 @@ function CallReminderDialog({
           </p>
         </div>
 
+        {loadedPhone ? (
+          <div className="space-y-1">
+            <p className="text-sm font-medium">Teléfono</p>
+            <p className="text-sm">
+              <a
+                href={`tel:${loadedPhone}`}
+                className="text-[var(--primary)] underline"
+              >
+                {loadedPhone}
+              </a>
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <label htmlFor="call-phone" className="text-sm font-medium">
+              Teléfono
+            </label>
+            <Input
+              id="call-phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              maxLength={40}
+              placeholder="Escribí el número para llamar"
+              autoComplete="tel"
+              autoFocus
+            />
+          </div>
+        )}
+
         <div className="space-y-2">
           <label htmlFor="call-date" className="text-sm font-medium">
             Fecha
@@ -284,7 +317,7 @@ function CallReminderDialog({
             type="date"
             value={dateKey}
             onChange={(e) => setDateKey(e.target.value)}
-            autoFocus
+            autoFocus={Boolean(loadedPhone)}
           />
         </div>
 
@@ -343,7 +376,14 @@ function CallReminderDialog({
           <Button
             type="button"
             disabled={pending || !dateKey}
-            onClick={() => onSave({ dateKey, note, assigneeId })}
+            onClick={() =>
+              onSave({
+                dateKey,
+                note,
+                assigneeId,
+                phone: loadedPhone || phone,
+              })
+            }
           >
             {pending ? "Guardando…" : "Guardar"}
           </Button>
@@ -465,7 +505,7 @@ export function VisitBookingsPanel({
 
   function saveReminder(
     id: string,
-    input: { dateKey: string; note: string; assigneeId: string },
+    input: { dateKey: string; note: string; assigneeId: string; phone: string },
   ) {
     startTransition(async () => {
       const result = await saveVisitCallReminderAction(id, input);
@@ -639,6 +679,18 @@ export function VisitBookingsPanel({
                               <p className="line-clamp-1 text-[var(--muted-foreground)]">
                                 {booking.property.title}
                               </p>
+                              {booking.phone?.trim() ? (
+                                <a
+                                  href={`tel:${booking.phone.trim()}`}
+                                  className="block font-medium text-[var(--primary)] underline"
+                                >
+                                  {booking.phone.trim()}
+                                </a>
+                              ) : (
+                                <p className="text-[11px] text-[var(--muted-foreground)]">
+                                  Sin teléfono
+                                </p>
+                              )}
                               {overdue ? (
                                 <p className="text-[11px] font-medium text-amber-800">
                                   Atrasada del {formatDateOnly(reminder.dateKey)}

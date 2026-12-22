@@ -47,6 +47,12 @@ import {
   looksLikeOffMenuConversation,
 } from "@/features/whatsapp/lib/agent-ownership";
 import {
+  CLOSE_CHAT_NOTICE,
+  RELEASE_TO_BOT_NOTICE,
+  closedChatMayResumeBot,
+  isSystemAgentNotice,
+} from "@/features/whatsapp/lib/close-resume";
+import {
   buildAreaHandoffAnnouncedMessage,
   buildAreaHandoffAskNoteMessage,
   buildWelcomeMenuIntro,
@@ -237,9 +243,12 @@ async function sendBotText(
 async function botMaySpeak(sessionId: string): Promise<boolean> {
   const session = await prisma.whatsAppChatSession.findUnique({
     where: { id: sessionId },
-    select: { status: true, assignedAgentId: true },
+    select: { status: true, assignedAgentId: true, closedAt: true },
   });
   if (!session) return false;
+  if (session.status === "CLOSED" && !closedChatMayResumeBot(session.closedAt)) {
+    return false;
+  }
   if (session.status === "AGENT_HANDLED" || session.assignedAgentId) {
     return false;
   }
@@ -248,12 +257,23 @@ async function botMaySpeak(sessionId: string): Promise<boolean> {
     if (session.status === "WAITING_AGENT") return false;
   }
 
+  const lastOutbound = await prisma.whatsAppMessage.findFirst({
+    where: { sessionId, direction: "OUTBOUND" },
+    orderBy: { createdAt: "desc" },
+    select: { body: true },
+  });
+  // Cierre o devolución al bot: el aviso automático no deja el chat en manos de un asesor.
+  if (lastOutbound && isSystemAgentNotice(lastOutbound.body)) {
+    return session.status === "BOT_ACTIVE" || session.status === "CLOSED";
+  }
+
   const [lastHuman, lastBot] = await Promise.all([
     prisma.whatsAppMessage.findFirst({
       where: {
         sessionId,
         direction: "OUTBOUND",
         senderType: "AGENT",
+        NOT: { body: { in: [CLOSE_CHAT_NOTICE, RELEASE_TO_BOT_NOTICE] } },
       },
       orderBy: { createdAt: "desc" },
       select: { createdAt: true },

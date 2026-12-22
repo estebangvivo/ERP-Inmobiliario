@@ -1911,6 +1911,8 @@ model WhatsAppChatSession {
   assignedAgentId String?
   leadId          String?
   lastMessageAt   DateTime            @default(now())
+  /// Momento en que se cerró la consulta. El bot retoma si el cliente escribe otro día.
+  closedAt        DateTime?
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
 
@@ -1944,6 +1946,8 @@ model WhatsAppMessage {
   mediaSizeBytes Int?
   /// Bytes en DB: en Railway /uploads es efímero.
   mediaData      Bytes?
+  /// Cuando se avisó a Meta que el mensaje entrante fue leído.
+  metaReadAt     DateTime?
   createdAt      DateTime                  @default(now())
 
   session    WhatsAppChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

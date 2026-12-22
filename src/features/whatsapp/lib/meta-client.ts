@@ -286,14 +286,18 @@ export async function sendWhatsAppList({
 export async function markWhatsAppMessageRead(
   credentials: WhatsAppCredentials,
   waMessageId: string,
-): Promise<void> {
-  await postMessage(credentials, {
-    messaging_product: "whatsapp",
-    status: "read",
-    message_id: waMessageId,
-  }).catch((err) => {
+): Promise<boolean> {
+  try {
+    await postMessage(credentials, {
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: waMessageId,
+    });
+    return true;
+  } catch (err) {
     console.warn("markWhatsAppMessageRead", waMessageId, err);
-  });
+    return false;
+  }
 }
 
 export type DownloadedWhatsAppMedia = {

@@ -27,6 +27,10 @@ import { parseBotPayload } from "@/features/whatsapp/lib/lead-sync";
 import { isUserWhatsAppEligible } from "@/features/whatsapp/services/agent-eligibility";
 import { updateSessionStatus } from "@/features/whatsapp/services/session-service";
 import { prisma } from "@/lib/prisma";
+import {
+  CLOSE_CHAT_NOTICE,
+  RELEASE_TO_BOT_NOTICE,
+} from "@/features/whatsapp/lib/close-resume";
 
 export const WINDOW_CLOSED_MESSAGE =
   "WhatsApp no permite un mensaje libre si esa persona no te escribió en las últimas 24 horas. Para escribirle primero, cargá en Configuración una plantilla aprobada de Meta cuyo cuerpo sea solo {{1}}.";
@@ -179,6 +183,7 @@ export async function closeChatSession(input: {
     status: "CLOSED",
     botStep: null,
     requestedArea: null,
+    closedAt: new Date(),
     ...(session.assignedAgentId
       ? { assignedAgent: { disconnect: true as const } }
       : {}),
@@ -187,8 +192,7 @@ export async function closeChatSession(input: {
   if (input.notifyCustomer !== false) {
     const credentials = await getOrganizationWhatsAppConfig(input.organizationId);
     if (credentials) {
-      const body =
-        "Gracias por contactarnos. La consulta quedó cerrada. Si necesitás otra cosa, volvé a escribirnos y el asistente te va a atender.";
+      const body = CLOSE_CHAT_NOTICE;
       try {
         const waId = await deliverOutboundText({
           sessionId: session.id,
@@ -229,6 +233,7 @@ export async function reopenClosedSessionToBot(input: {
     status: "BOT_ACTIVE",
     botStep: "AREA_MENU",
     requestedArea: null,
+    closedAt: null,
     ...(session.assignedAgentId
       ? { assignedAgent: { disconnect: true as const } }
       : {}),
@@ -250,6 +255,7 @@ export async function releaseChatSessionToBot(input: {
     status: "BOT_ACTIVE",
     botStep: "AREA_MENU",
     requestedArea: null,
+    closedAt: null,
     ...(session.assignedAgentId
       ? { assignedAgent: { disconnect: true as const } }
       : {}),
@@ -259,8 +265,7 @@ export async function releaseChatSessionToBot(input: {
     const credentials = await getOrganizationWhatsAppConfig(input.organizationId);
     if (credentials) {
       // Texto simple acá para evitar import circular con bot-flow.
-      const body =
-        "La conversación volvió al asistente automático. Escribí *menu* o *hola* para ver las opciones.";
+      const body = RELEASE_TO_BOT_NOTICE;
       try {
         const waId = await deliverOutboundText({
           sessionId: session.id,

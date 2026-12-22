@@ -27,6 +27,7 @@ import { startBotConversation } from "@/features/whatsapp/lib/bot-flow";
 import { parseBotPayload } from "@/features/whatsapp/lib/lead-sync";
 import { listWhatsAppEligibleAgents } from "@/features/whatsapp/services/agent-eligibility";
 import { recoverMissingMediaForSession } from "@/features/whatsapp/services/media-recovery-service";
+import { markSessionInboundRead } from "@/features/whatsapp/services/read-receipt-service";
 import { requireModule, requireStaff } from "@/lib/session";
 import type { ActionResult } from "@/server/actions/users";
 
@@ -54,6 +55,23 @@ export async function getWhatsAppThreadAction(sessionId: string) {
   await requireStaff();
   const chat = await getSessionForOrg(sessionId, session.organizationId);
   if (!chat) return null;
+
+  // El agente abrió el chat: recién ahí el cliente ve el mensaje como leído.
+  try {
+    const credentials = await getOrganizationWhatsAppConfig(
+      session.organizationId,
+    );
+    if (credentials) {
+      await markSessionInboundRead({
+        sessionId,
+        organizationId: session.organizationId,
+        credentials,
+      });
+    }
+  } catch (err) {
+    console.warn("whatsapp mark read on open failed", sessionId, err);
+  }
+
   // Recupera fotos/audios/videos recientes que llegaron antes de persistir media.
   try {
     await recoverMissingMediaForSession({

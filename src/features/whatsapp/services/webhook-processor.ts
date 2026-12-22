@@ -3,9 +3,9 @@ import type { WhatsAppCredentials } from "@/features/whatsapp/lib/config";
 import { resolveOrganizationForPhoneNumberId } from "@/features/whatsapp/lib/config";
 import {
   downloadWhatsAppMedia,
-  markWhatsAppMessageRead,
   sendWhatsAppText,
 } from "@/features/whatsapp/lib/meta-client";
+import { markSessionInboundRead } from "@/features/whatsapp/services/read-receipt-service";
 import {
   handOffInboundMediaFromBot,
   processBotMessage,
@@ -18,6 +18,12 @@ import {
   isWhatsAppMediaType,
 } from "@/features/whatsapp/lib/media";
 import { humanAgentOwnsConversation } from "@/features/whatsapp/lib/agent-ownership";
+import {
+  CLOSE_CHAT_NOTICE,
+  RELEASE_TO_BOT_NOTICE,
+  closedChatMayResumeBot,
+  isSystemAgentNotice,
+} from "@/features/whatsapp/lib/close-resume";
 import { isAgentIdleTimedOut } from "@/features/whatsapp/lib/bot-copy";
 import {
   extractInboundMessages,
@@ -35,6 +41,8 @@ import {
   getOrCreateChatSession,
   updateSessionStatus,
 } from "@/features/whatsapp/services/session-service";
+
+const SYSTEM_AGENT_NOTICES = [CLOSE_CHAT_NOTICE, RELEASE_TO_BOT_NOTICE];
 
 function isGreetingOrMenu(body: string): boolean {
   const t = body.trim().toLowerCase();
@@ -119,9 +127,10 @@ async function loadOutboundOwnershipTimestamps(sessionId: string) {
         sessionId,
         direction: "OUTBOUND",
         senderType: "AGENT",
+        NOT: { body: { in: SYSTEM_AGENT_NOTICES } },
       },
       orderBy: { createdAt: "desc" },
-      select: { createdAt: true, sentByUserId: true },
+      select: { createdAt: true, sentByUserId: true, body: true },
     }),
     prisma.whatsAppMessage.findFirst({
       where: {
@@ -312,6 +321,33 @@ async function handleInboundMessage(
     where: { id: created.id },
   });
 
+  // Cerrada el mismo día: el bot espera al día siguiente. El mensaje queda en la bandeja.
+  if (session.status === "CLOSED") {
+    const closedAt =
+      session.closedAt ??
+      (
+        await prisma.whatsAppMessage.findFirst({
+          where: {
+            sessionId: session.id,
+            direction: "OUTBOUND",
+            body: CLOSE_CHAT_NOTICE,
+          },
+          orderBy: { createdAt: "desc" },
+          select: { createdAt: true },
+        })
+      )?.createdAt ??
+      null;
+    if (!closedChatMayResumeBot(closedAt)) {
+      publishWhatsAppInboxEvent({
+        type: "session.updated",
+        organizationId,
+        sessionId: session.id,
+        payload: { status: session.status },
+      });
+      return;
+    }
+  }
+
   // Con agente / en espera: si pasaron 1h sin respuesta, el bot retoma.
   if (
     session.status === "AGENT_HANDLED" ||
@@ -331,7 +367,11 @@ async function handleInboundMessage(
       } catch (reopenErr) {
         console.error("whatsapp idle reopen failed", session.id, reopenErr);
       }
-      await markWhatsAppMessageRead(credentials, inbound.waMessageId);
+      await markSessionInboundRead({
+        sessionId: session.id,
+        organizationId,
+        credentials,
+      });
       await startBotConversation(session, credentials, {
         inboundBody: inbound.body,
       });
@@ -348,13 +388,18 @@ async function handleInboundMessage(
     return;
   }
 
-  await markWhatsAppMessageRead(credentials, inbound.waMessageId);
-
   // Si el equipo fue el último en hablar (chat iniciado o retomado por nosotros),
   // el bot no debe contestar aunque el status haya quedado BOT_ACTIVE por error.
+  // Tampoco se marca leído: eso espera a que un agente abra el chat.
   if (session.status === "BOT_ACTIVE") {
+    const lastOutbound = await prisma.whatsAppMessage.findFirst({
+      where: { sessionId: session.id, direction: "OUTBOUND" },
+      orderBy: { createdAt: "desc" },
+      select: { body: true },
+    });
     const ownership = await loadOutboundOwnershipTimestamps(session.id);
     if (
+      !(lastOutbound && isSystemAgentNotice(lastOutbound.body)) &&
       humanAgentOwnsConversation({
         lastHumanAgentAt: ownership.lastHumanAgentAt,
         lastBotAt: ownership.lastBotAt,
@@ -385,6 +430,12 @@ async function handleInboundMessage(
       return;
     }
   }
+
+  await markSessionInboundRead({
+    sessionId: session.id,
+    organizationId,
+    credentials,
+  });
 
   try {
     // Media entrante: con bot activo/cerrado no alcanza con un ack — hay que derivar.
